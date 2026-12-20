@@ -3,17 +3,26 @@ const App = {
   currentChar: null,
   busy: false,
   pendingMedia: null,
-  voiceNoteRec: null,
+
+  recorder: {
+    active: false,
+    mediaRecorder: null,
+    stream: null,
+    audioCtx: null,
+    chunks: [],
+    isCall: false
+  },
 
   call: {
     active: false,
     startedAt: 0,
     timer: null,
-    recognition: null,
     micEnabled: true,
     speakerEnabled: true,
+    listening: false,
     sending: false,
-    ttsSpeaking: false
+    ttsSpeaking: false,
+    vadTimer: null
   },
 
   init() {
@@ -180,6 +189,7 @@ const App = {
         const obj = JSON.parse(m.content);
         if (obj.type === "image") return obj.caption ? `📷 ${obj.caption}` : "📷 Photo";
         if (obj.type === "video") return obj.caption ? `🎥 ${obj.caption}` : "🎥 Vidéo";
+        if (obj.type === "audio") return obj.caption ? `🎤 ${obj.caption}` : "🎤 Message vocal";
       } catch (e) {}
     }
     return m.content;
@@ -310,6 +320,11 @@ const App = {
       cap.className = "bubble-caption";
       cap.textContent = "🎥 " + (parsed.caption || "Vidéo envoyée");
       bubble.appendChild(cap);
+    } else if (parsed && parsed.type === "audio") {
+      const cap = document.createElement("div");
+      cap.className = "bubble-caption";
+      cap.textContent = "🎤 " + (parsed.caption || "Message vocal");
+      bubble.appendChild(cap);
     } else {
       const textDiv = document.createElement("div");
       textDiv.textContent = rawContent;
@@ -431,7 +446,6 @@ const App = {
         this.applyServerReplies(res);
       } catch (e) {
         typing.remove();
-        console.warn("Proactive error:", e.message);
       } finally {
         this.busy = false;
         this.$("btn-send").disabled = false;
@@ -507,8 +521,7 @@ const App = {
           else if (h > maxSize) { w = Math.round(w * maxSize / h); h = maxSize; }
           const canvas = document.createElement("canvas");
           canvas.width = w; canvas.height = h;
-          const ctx = canvas.getContext("2d");
-          ctx.drawImage(img, 0, 0, w, h);
+          canvas.getContext("2d").drawImage(img, 0, 0, w, h);
           resolve(canvas.toDataURL("image/jpeg", quality));
         };
         img.onerror = () => resolve(reader.result);
@@ -546,14 +559,69 @@ const App = {
     });
   },
 
-  async sendMessage(overrideText = null) {
+  // ================= CONVERSION AUDIO -> WAV 16kHz =================
+  async blobToWavBase64(blob) {
+    const arrayBuffer = await blob.arrayBuffer();
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const decoded = await audioCtx.decodeAudioData(arrayBuffer);
+    audioCtx.close();
+
+    const targetSampleRate = 16000;
+    const numChannels = 1;
+    const sampleRateRatio = decoded.sampleRate / targetSampleRate;
+    const newLength = Math.round(decoded.length / sampleRateRatio);
+    const pcm = new Float32Array(newLength);
+
+    const input = decoded.getChannelData(0);
+    for (let i = 0; i < newLength; i++) {
+      const idx = Math.floor(i * sampleRateRatio);
+      pcm[i] = input[idx] || 0;
+    }
+
+    const buffer = new ArrayBuffer(44 + pcm.length * 2);
+    const view = new DataView(buffer);
+
+    const writeStr = (offset, str) => {
+      for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+    };
+
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + pcm.length * 2, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, numChannels, true);
+    view.setUint32(24, targetSampleRate, true);
+    view.setUint32(28, targetSampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, "data");
+    view.setUint32(40, pcm.length * 2, true);
+
+    let offset = 44;
+    for (let i = 0; i < pcm.length; i++, offset += 2) {
+      const s = Math.max(-1, Math.min(1, pcm[i]));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    }
+
+    const bytes = new Uint8Array(buffer);
+    let binary = "";
+    const chunkSize = 8192;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+    }
+    return "data:audio/wav;base64," + btoa(binary);
+  },
+
+  async sendMessage(overrideText = null, overrideMedia = null) {
     if (this.busy || !this.currentChar) return;
     const input = this.$("input");
     const text = overrideText !== null ? overrideText.trim() : input.value.trim();
-    const media = this.pendingMedia;
+    const media = overrideMedia || this.pendingMedia;
     if (!text && !media) return;
 
-    if (overrideText === null) {
+    if (overrideText === null && !overrideMedia) {
       input.value = "";
       input.style.height = "auto";
     }
@@ -564,7 +632,7 @@ const App = {
     if (media) {
       const payload = {
         type: media.type,
-        data: media.data || null,
+        data: media.type === "image" ? media.data : null,
         thumbnail: media.thumbnail || null,
         caption: text || ""
       };
@@ -575,7 +643,7 @@ const App = {
 
     this.busy = true;
     this.$("btn-send").disabled = true;
-    const typing = this.showTyping();
+    const typing = this.call.active ? null : this.showTyping();
 
     try {
       const res = await API.chat({
@@ -584,7 +652,7 @@ const App = {
         userMessage: text,
         media: media ? {
           type: media.type,
-          data: media.type === "image" ? media.data : media.thumbnail,
+          data: media.type === "image" || media.type === "audio" ? media.data : media.thumbnail,
           caption: text
         } : null,
         profile: this.state.userProfile,
@@ -593,10 +661,10 @@ const App = {
         proactive: false
       });
 
-      typing.remove();
+      if (typing) typing.remove();
       this.applyServerReplies(res);
     } catch (err) {
-      typing.remove();
+      if (typing) typing.remove();
       console.error("Chat error:", err);
       this.pushLocalMessage("assistant", "⚠️ " + (err.message || "Erreur inconnue"));
     } finally {
@@ -621,17 +689,15 @@ const App = {
     Storage.save(this.state);
 
     if (this.call.active && this.call.speakerEnabled && res.replies?.length) {
-      if (this.call.recognition) {
-        try { this.call.recognition.abort(); } catch (e) {}
-        this.call.recognition = null;
-      }
-      this.speakText(res.replies[res.replies.length - 1], this.currentChar, () => {
+      const lastReply = res.replies[res.replies.length - 1];
+      this.$("call-transcript").textContent = `${this.currentChar.name} : ${lastReply}`;
+      this.speakText(lastReply, this.currentChar, () => {
         if (this.call.active && this.call.micEnabled) {
-          this.startSpeechRecognition();
+          this.startCallVAD();
         }
       });
-    } else if (this.call.active && this.call.micEnabled && !this.call.recognition) {
-      this.startSpeechRecognition();
+    } else if (this.call.active && this.call.micEnabled) {
+      this.startCallVAD();
     }
   },
 
@@ -686,7 +752,6 @@ const App = {
 
       utter.onend = finish;
       utter.onerror = finish;
-
       window.speechSynthesis.speak(utter);
     } catch (e) {
       if (this.call.active) this.call.ttsSpeaking = false;
@@ -694,7 +759,7 @@ const App = {
     }
   },
 
-  // ================= APPEL VOCAL =================
+  // ================= APPEL VOCAL (MediaRecorder + VAD) =================
   async startVoiceCall() {
     if (!this.currentChar) return;
 
@@ -705,6 +770,7 @@ const App = {
     this.call.startedAt = Date.now();
     this.call.micEnabled = true;
     this.call.speakerEnabled = true;
+    this.call.listening = false;
     this.call.sending = false;
     this.call.ttsSpeaking = false;
 
@@ -730,95 +796,137 @@ const App = {
 
     this.$("call-transcript").textContent = welcome;
 
-    // Attendre la fin de la voix d'accueil avant d'ouvrir le micro
     this.speakText(welcome, this.currentChar, () => {
       if (this.call.active && this.call.micEnabled) {
-        this.$("call-status").textContent = "Appel vocal en cours...";
-        this.startSpeechRecognition();
+        this.$("call-status").textContent = "🎙️ Parle, je t'écoute...";
+        this.startCallVAD();
       }
     });
 
-    // Filet de sécurité si TTS ne déclenche pas onend
     setTimeout(() => {
-      if (this.call.active && this.call.micEnabled && !this.call.recognition && !this.call.ttsSpeaking) {
-        this.$("call-status").textContent = "Appel vocal en cours...";
-        this.startSpeechRecognition();
+      if (this.call.active && this.call.micEnabled && !this.call.listening && !this.call.ttsSpeaking) {
+        this.$("call-status").textContent = "🎙️ Parle, je t'écoute...";
+        this.startCallVAD();
       }
     }, 2500);
   },
 
-  startSpeechRecognition() {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      this.$("call-status").textContent = "Reconnaissance vocale non supportée sur ce navigateur.";
-      return;
-    }
+  async startCallVAD() {
+    if (!this.call.active || !this.call.micEnabled || this.call.sending || this.busy) return;
+    this.stopCallVAD();
 
-    if (this.call.ttsSpeaking) return;
-
-    if (this.call.recognition) {
-      try { this.call.recognition.abort(); } catch (e) {}
-      this.call.recognition = null;
-    }
-
-    const rec = new SR();
-    const langMap = { fr: "fr-FR", en: "en-US", es: "es-ES" };
-    rec.lang = langMap[I18N.lang] || "fr-FR";
-    rec.continuous = true;
-    rec.interimResults = true;
-
-    rec.onstart = () => {
-      if (this.call.active) {
-        this.$("call-status").textContent = "Appel vocal en cours...";
-      }
-    };
-
-    rec.onresult = async (event) => {
-      if (!this.call.active || !this.call.micEnabled || this.call.sending || this.busy || this.call.ttsSpeaking) return;
-
-      let finalTranscript = "";
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const res = event.results[i];
-        if (res.isFinal) {
-          finalTranscript += res[0].transcript + " ";
-        }
-      }
-
-      const transcript = finalTranscript.trim();
-      if (!transcript) return;
-
-      this.call.sending = true;
-      this.$("call-transcript").textContent = `Toi : ${transcript}`;
-      this.$("call-status").textContent = `${this.currentChar.name} réfléchit...`;
-
-      await this.sendMessage(transcript);
-
-      this.$("call-status").textContent = "Appel vocal en cours...";
-      this.call.sending = false;
-    };
-
-    rec.onerror = (event) => {
-      console.error("SpeechRecognition error:", event.error);
-      if (this.call.active) {
-        this.$("call-status").textContent = `Erreur micro : ${event.error}`;
-      }
-    };
-
-    rec.onend = () => {
-      if (this.call.active && this.call.micEnabled && !this.call.sending && !this.call.ttsSpeaking) {
-        setTimeout(() => {
-          if (this.call.active && this.call.micEnabled && !this.call.sending && !this.call.ttsSpeaking) {
-            try { this.startSpeechRecognition(); } catch (e) {}
-          }
-        }, 800);
-      }
-    };
-
-    this.call.recognition = rec;
     try {
-      rec.start();
-    } catch (e) {
-      console.warn("Start recognition error:", e);
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const source = audioCtx.createMediaStreamSource(stream);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 512;
+      source.connect(analyser);
+
+      const dataArray = new Uint8Array(analyser.frequencyBinCount);
+
+      let mediaRecorder = null;
+      let chunks = [];
+      let speaking = false;
+      let silenceStart = 0;
+      let speechStart = 0;
+
+      mediaRecorder = new MediaRecorder(stream);
+      mediaRecorder.ondataavailable = e => {
+        if (e.data && e.data.size > 0) chunks.push(e.data);
+      };
+
+      mediaRecorder.onstop = async () => {
+        this.stopCallVAD();
+        if (!this.call.active || !this.call.micEnabled) return;
+        const blob = new Blob(chunks, { type: mediaRecorder.mimeType || "audio/webm" });
+        if (blob.size < 1500) {
+          this.startCallVAD();
+          return;
+        }
+
+        this.call.sending = true;
+        this.$("call-status").textContent = `${this.currentChar.name} réfléchit...`;
+
+        try {
+          const wavData = await this.blobToWavBase64(blob);
+          await this.sendMessage("", { type: "audio", data: wavData });
+        } catch (err) {
+          console.error("Audio error:", err);
+          this.call.sending = false;
+          this.$("call-status").textContent = "Erreur audio.";
+          this.startCallVAD();
+        }
+      };
+
+      this.call.listening = true;
+      this.call.vadTimer = setInterval(() => {
+        if (!this.call.active || !this.call.micEnabled || this.call.ttsSpeaking || this.call.sending) {
+          return;
+        }
+
+        analyser.getByteTimeDomainData(dataArray);
+        let sum = 0;
+        for (let i = 0; i < dataArray.length; i++) {
+          const x = (dataArray[i] - 128) / 128;
+          sum += x * x;
+        }
+        const rms = Math.sqrt(sum / dataArray.length);
+        const now = Date.now();
+
+        if (rms > 0.035) {
+          if (!speaking) {
+            speaking = true;
+            speechStart = now;
+            chunks = [];
+            try { mediaRecorder.start(); } catch (e) {}
+            this.$("call-status").textContent = "🎙️ Je t'écoute...";
+          }
+          silenceStart = 0;
+        } else {
+          if (speaking) {
+            if (!silenceStart) silenceStart = now;
+            const silDuration = now - silenceStart;
+            const totalDuration = now - speechStart;
+
+            if (silDuration > 1300 || totalDuration > 12000) {
+              speaking = false;
+              try {
+                if (mediaRecorder.state !== "inactive") mediaRecorder.stop();
+              } catch (e) {}
+            }
+          }
+        }
+      }, 120);
+
+      this.recorder.stream = stream;
+      this.recorder.audioCtx = audioCtx;
+      this.recorder.mediaRecorder = mediaRecorder;
+    } catch (err) {
+      console.error("VAD error:", err);
+      this.$("call-status").textContent = "Erreur micro : " + (err.message || err.name);
+    }
+  },
+
+  stopCallVAD() {
+    this.call.listening = false;
+    if (this.call.vadTimer) {
+      clearInterval(this.call.vadTimer);
+      this.call.vadTimer = null;
+    }
+    if (this.recorder.mediaRecorder) {
+      try {
+        if (this.recorder.mediaRecorder.state !== "inactive") this.recorder.mediaRecorder.stop();
+      } catch (e) {}
+      this.recorder.mediaRecorder = null;
+    }
+    if (this.recorder.stream) {
+      this.recorder.stream.getTracks().forEach(t => t.stop());
+      this.recorder.stream = null;
+    }
+    if (this.recorder.audioCtx) {
+      try { this.recorder.audioCtx.close(); } catch (e) {}
+      this.recorder.audioCtx = null;
     }
   },
 
@@ -832,78 +940,62 @@ const App = {
       clearInterval(this.call.timer);
       this.call.timer = null;
     }
-    if (this.call.recognition) {
-      try { this.call.recognition.abort(); } catch (e) {}
-      this.call.recognition = null;
-    }
+    this.stopCallVAD();
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     this.$("call-overlay").classList.remove("active");
   },
 
-  // ================= DICTÉE VOCALE (BOUTON 🎤) =================
+  // ================= MESSAGE VOCAL (BOUTON 🎤) =================
   async startVoiceNote() {
-    if (this.voiceNoteRec) {
-      try { this.voiceNoteRec.stop(); } catch (e) {}
-      this.voiceNoteRec = null;
-      this.$("btn-mic").classList.remove("active");
+    if (this.recorder.active) {
+      this.stopVoiceNote();
       return;
     }
 
     const ok = await this.ensureMicPermission();
     if (!ok) return;
 
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      alert("La dictée vocale n'est pas supportée sur ce navigateur.");
-      return;
-    }
-
-    const rec = new SR();
-    const langMap = { fr: "fr-FR", en: "en-US", es: "es-ES" };
-    rec.lang = langMap[I18N.lang] || "fr-FR";
-    rec.continuous = false;
-    rec.interimResults = true;
-
-    this.$("btn-mic").classList.add("active");
-
-    let finalText = "";
-
-    rec.onresult = (e) => {
-      let interim = "";
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const txt = e.results[i][0].transcript;
-        if (e.results[i].isFinal) finalText += txt;
-        else interim += txt;
-      }
-      const input = this.$("input");
-      if (input) {
-        input.value = (finalText + interim).trim();
-        input.style.height = "auto";
-        input.style.height = Math.min(input.scrollHeight, 110) + "px";
-      }
-    };
-
-    rec.onerror = (event) => {
-      console.warn("Dictée erreur:", event.error);
-      this.$("btn-mic").classList.remove("active");
-      this.voiceNoteRec = null;
-    };
-
-    rec.onend = async () => {
-      this.$("btn-mic").classList.remove("active");
-      this.voiceNoteRec = null;
-      const text = finalText.trim() || (this.$("input").value || "").trim();
-      if (text && !this.busy) {
-        await this.sendMessage(text);
-      }
-    };
-
-    this.voiceNoteRec = rec;
     try {
-      rec.start();
-    } catch (e) {
-      this.$("btn-mic").classList.remove("active");
-      this.voiceNoteRec = null;
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mediaRecorder = new MediaRecorder(stream);
+      const chunks = [];
+
+      mediaRecorder.ondataavailable = e => {
+        if (e.data && e.data.size > 0) chunks.push(e.data);
+      };
+
+      mediaRecorder.onstop = async () => {
+        stream.getTracks().forEach(t => t.stop());
+        this.recorder.active = false;
+        this.$("btn-mic").classList.remove("active");
+
+        const blob = new Blob(chunks, { type: mediaRecorder.mimeType || "audio/webm" });
+        if (blob.size < 1200) return;
+
+        this.$("btn-mic").disabled = true;
+        try {
+          const wavData = await this.blobToWavBase64(blob);
+          await this.sendMessage("", { type: "audio", data: wavData });
+        } catch (e) {
+          console.error("Voice note error:", e);
+        } finally {
+          this.$("btn-mic").disabled = false;
+        }
+      };
+
+      this.recorder.active = true;
+      this.recorder.stream = stream;
+      this.recorder.mediaRecorder = mediaRecorder;
+      this.$("btn-mic").classList.add("active");
+      mediaRecorder.start();
+    } catch (err) {
+      alert("Impossible d'enregistrer : " + (err.message || err.name));
+    }
+  },
+
+  stopVoiceNote() {
+    if (this.recorder.mediaRecorder && this.recorder.mediaRecorder.state !== "inactive") {
+      this.recorder.mediaRecorder.stop();
     }
   },
 
@@ -949,11 +1041,11 @@ const App = {
     this.$("call-mic-toggle").onclick = () => {
       this.call.micEnabled = !this.call.micEnabled;
       this.$("call-mic-toggle").classList.toggle("active", this.call.micEnabled);
-      if (!this.call.micEnabled && this.call.recognition) {
-        try { this.call.recognition.abort(); } catch (e) {}
-        this.call.recognition = null;
-      } else if (this.call.micEnabled && this.call.active && !this.call.ttsSpeaking) {
-        this.startSpeechRecognition();
+      if (!this.call.micEnabled) {
+        this.stopCallVAD();
+      } else if (this.call.active && !this.call.ttsSpeaking) {
+        this.$("call-status").textContent = "🎙️ Parle, je t'écoute...";
+        this.startCallVAD();
       }
     };
 
