@@ -8,9 +8,23 @@ const PROVIDERS = {
     url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
     keyEnv: "GEMINI_API_KEY",
     models: {
-      text: ["gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemma-4-31b-it"],
-      audio: ["gemini-3-flash-preview", "gemini-3.5-flash-lite"],
-      vision: ["gemini-3-flash-preview", "gemini-3.5-flash-lite"]
+      // Modèles stables en priorité, preview en dernier recours
+      text: [
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemma-4-31b-it",
+        "gemini-3-flash-preview"
+      ],
+      audio: [
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-3-flash-preview"
+      ],
+      vision: [
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-3-flash-preview"
+      ]
     }
   },
   groq: {
@@ -18,7 +32,10 @@ const PROVIDERS = {
     url: "https://api.groq.com/openai/v1/chat/completions",
     keyEnv: "GROQ_API_KEY",
     models: {
-      text: ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"],
+      text: [
+        "openai/gpt-oss-120b",
+        "qwen/qwen3.8-27b"
+      ],
       audio: [],
       vision: []
     }
@@ -313,6 +330,14 @@ async function callProvider(env, providerName, modelId, messages, temperature = 
   const apiKey = env[provider.keyEnv];
   if (!apiKey) throw new Error(`Clé manquante pour ${providerName}`);
 
+  // Payload nettoyé : uniquement les champs supportés par Gemini/Groq/OpenRouter
+  const payload = {
+    model: modelId,
+    messages,
+    temperature,
+    max_completion_tokens: maxTokens
+  };
+
   const res = await fetch(provider.url, {
     method: "POST",
     headers: {
@@ -321,17 +346,12 @@ async function callProvider(env, providerName, modelId, messages, temperature = 
       "HTTP-Referer": "https://veyra.app",
       "X-Title": "Veyra"
     },
-    body: JSON.stringify({
-      model: modelId,
-      messages,
-      temperature,
-      max_tokens: maxTokens
-    })
+    body: JSON.stringify(payload)
   });
 
   if (!res.ok) {
     const txt = await res.text().catch(() => "");
-    throw new Error(`HTTP ${res.status} (${modelId}) ${txt.slice(0, 150)}`);
+    throw new Error(`HTTP ${res.status} (${modelId}) ${txt}`);
   }
   const data = await res.json();
   const reply = data.choices?.[0]?.message?.content?.trim();
@@ -343,7 +363,6 @@ async function callProvider(env, providerName, modelId, messages, temperature = 
 async function generateWithFallback(env, systemPrompt, history, media = null) {
   const errors = [];
 
-  // 1. Construire les messages (historique + média éventuel)
   const messages = [{ role: "system", content: systemPrompt }];
 
   const past = history.slice(0, -1);
@@ -360,7 +379,6 @@ async function generateWithFallback(env, systemPrompt, history, media = null) {
     }
   });
 
-  // 2. Déterminer le type de contenu
   const hasAudio = media && media.type === "audio" && media.data;
   const hasImage = media && media.type === "image" && media.data?.startsWith("data:image");
 
@@ -385,21 +403,15 @@ async function generateWithFallback(env, systemPrompt, history, media = null) {
     messages.push(last);
   }
 
-  // 3. Ordre de priorité selon le type de contenu
   let providerOrder;
-
   if (hasAudio) {
-    // L'audio n'est supporté que par Gemini
     providerOrder = ["gemini"];
   } else if (hasImage) {
-    // Les images : Gemini en priorité, OpenRouter en secours
     providerOrder = ["gemini", "openrouter"];
   } else {
-    // Texte : les 3 fournisseurs dans l'ordre de préférence
     providerOrder = ["gemini", "groq", "openrouter"];
   }
 
-  // 4. Essayer chaque fournisseur
   for (const providerName of providerOrder) {
     const provider = PROVIDERS[providerName];
     if (!provider) continue;
