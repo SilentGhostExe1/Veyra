@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#09090e">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Veyra</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" href="assets/icon-192.png">
+  <link rel="apple-touch-icon" href="assets/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- ================= VUE ACCUEIL ================= -->
+  <div id="tab-home" class="screen active">
+    <header class="top-bar">
+      <div class="brand-wrap">
+        <img src="assets/icon-192.png" alt="Veyra" class="brand-logo" onerror="this.style.display='none'">
+        <div>
+          <h1 class="brand">Veyra</h1>
+          <p id="home-subtitle" class="sub">Choisis qui tu veux rencontrer</p>
+        </div>
+      </div>
+      <div id="home-user-avatar" class="mini-profile"></div>
+    </header>
+    <div id="character-grid" class="character-grid"></div>
+  </div>
+
+  <!-- ================= VUE DISCUSSIONS ================= -->
+  <div id="tab-chats" class="screen">
+    <header class="top-bar">
+      <h1 id="chats-title" class="brand-sm">Discussions</h1>
+    </header>
+    <div id="chats-list" class="list-container"></div>
+  </div>
+
+  <!-- ================= VUE LIENS / SOUVENIRS ================= -->
+  <div id="tab-bonds" class="screen">
+    <header class="top-bar">
+      <h1 id="bonds-title" class="brand-sm">Vos Liens</h1>
+    </header>
+    <div id="bonds-list" class="list-container"></div>
+  </div>
+
+  <!-- ================= VUE PARAMÈTRES ================= -->
+  <div id="tab-settings" class="screen">
+    <header class="top-bar">
+      <h1 id="settings-title" class="brand-sm">Paramètres</h1>
+    </header>
+    <div id="settings-body" class="settings-body"></div>
+  </div>
+
+  <!-- ================= VUE CHAT (PLEIN ÉCRAN) ================= -->
+  <div id="screen-chat" class="screen chat-overlay">
+    <header class="chat-header">
+      <button id="btn-back" class="btn-icon">←</button>
+      <div class="chat-user-info">
+        <img id="chat-avatar" class="chat-avatar" src="" alt="">
+        <div>
+          <div id="chat-name" class="chat-name"></div>
+          <div id="chat-status" class="chat-status">en ligne</div>
+        </div>
+      </div>
+      <button id="btn-call" class="btn-icon" title="Appel vocal">📞</button>
+      <button id="btn-video-pro" class="btn-icon locked" title="Appel vidéo (Pro)">📹</button>
+    </header>
+
+    <div class="relationship-bar">
+      <span id="rel-phase">Rencontre</span>
+      <div class="rel-progress"><div id="rel-fill" class="rel-fill"></div></div>
+      <span id="rel-mood">🙂</span>
+    </div>
+
+    <div id="conflict-banner" class="conflict-banner" style="display:none;"></div>
+
+    <div id="messages" class="messages"></div>
+
+    <div id="media-preview-bar" class="media-preview-bar" style="display:none;">
+      <div id="media-preview-content" class="media-preview-content"></div>
+      <button id="btn-remove-media" class="btn-icon">✕</button>
+    </div>
+
+    <div class="composer">
+      <button id="btn-media" class="btn-composer" title="Photo / Vidéo">📎</button>
+      <input id="media-input" type="file" accept="image/*,video/*" hidden>
+      <button id="btn-mic" class="btn-composer" title="Message vocal">🎤</button>
+      <textarea id="input" rows="1" placeholder="Écris un message..."></textarea>
+      <button id="btn-send" class="btn-send">➤</button>
+    </div>
+  </div>
+
+  <!-- ================= APPEL VOCAL (OVERLAY) ================= -->
+  <div id="call-overlay" class="call-overlay">
+    <div class="call-inner">
+      <div class="call-top">
+        <span class="call-badge">Appel vocal · Veyra</span>
+        <span id="call-timer" class="call-timer">00:00</span>
+      </div>
+
+      <div class="call-avatar-wrap">
+        <div class="call-pulse"></div>
+        <img id="call-avatar" class="call-avatar" src="" alt="">
+      </div>
+      <h2 id="call-name" class="call-name">Compagnon</h2>
+      <p id="call-status" class="call-status">Connexion...</p>
+      <p id="call-transcript" class="call-transcript"></p>
+
+      <div class="call-controls">
+        <button id="call-mic-toggle" class="call-btn mic-btn active" title="Micro">🎙️</button>
+        <button id="call-end" class="call-btn end-btn" title="Raccrocher">✕</button>
+        <button id="call-speaker-toggle" class="call-btn speaker-btn active" title="Voix">🔊</button>
+      </div>
+      <p class="call-hint">Parle normalement, ton compagnon te répond à voix haute.</p>
+    </div>
+  </div>
+
+  <!-- ================= BARRE DE NAVIGATION BAS ================= -->
+  <nav id="bottom-nav" class="bottom-nav">
+    <button class="nav-item active" data-tab="home">
+      <span class="nav-icon">✨</span>
+      <span class="nav-label" data-i18n="navHome">Accueil</span>
+    </button>
+    <button class="nav-item" data-tab="chats">
+      <span class="nav-icon">💬</span>
+      <span class="nav-label" data-i18n="navChats">Discussions</span>
+    </button>
+    <button class="nav-item" data-tab="bonds">
+      <span class="nav-icon">💞</span>
+      <span class="nav-label" data-i18n="navBonds">Liens</span>
+    </button>
+    <button class="nav-item" data-tab="settings">
+      <span class="nav-icon">⚙️</span>
+      <span class="nav-label" data-i18n="navSettings">Paramètres</span>
+    </button>
+  </nav>
+
+  <script src="version.js"></script>
+  <script src="config.js"></script>
+  <script src="i18n.js"></script>
+  <script src="characters.js"></script>
+  <script src="storage.js"></script>
+  <script src="api.js"></script>
+  <script src="settings.js"></script>
+  <script src="app.js"></script>
+
+  <script>
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("sw.js").catch(() => {});
+    }
+  </script>
+</body>
+</html>
