@@ -5,4 +5,4 @@ compatibility_date = "2025-01-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "veyra-db"
-database_id = "8e737728-9376-43cf-ac84-bc1eac88a5e7"
+database_id = "8e737728-9376-43cf-ac84-bc1eac88a5e7" 
