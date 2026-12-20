@@ -1,12 +1,13 @@
 const MODELS = [
   "google/gemini-3-flash-preview",
   "google/gemini-3.5-flash-lite",
-  "ponyalpha",
+  "openrouter/pony-alpha",
   "tngtech/tng-r1t-chimera:free"
 ];
 
 const MEMORY_MODEL = "google/gemini-3.5-flash-lite";
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+const MODELS_URL = "https://openrouter.ai/api/v1/models";
 
 const CHARACTERS_MAP = {
   leo: { name: "Léo", age: 26, persona: "Rebelle tatoué, mécanicien moto, loyal et protecteur, jaloux et susceptible.", style: "Direct, brusque, taquin." },
@@ -27,18 +28,32 @@ export default {
       "Access-Control-Allow-Headers": "Content-Type",
       "Content-Type": "application/json"
     };
-    if (request.method === "OPTIONS") return new Response(null, { headers: cors });
+
+    if (request.method === "OPTIONS") {
+      return new Response(null, { headers: cors });
+    }
 
     const url = new URL(request.url);
+
     try {
       if (url.pathname === "/api/health") {
         return json({ ok: true, app: "veyra", db: !!env.DB, key: !!env.OPENROUTER_API_KEY }, cors);
       }
-      if (url.pathname === "/api/state" && request.method === "GET") return await handleState(url, env, cors);
-      if (url.pathname === "/api/sync" && request.method === "GET") return await handleSync(url, env, cors);
-      if (url.pathname === "/api/profile" && request.method === "POST") return await handleProfile(request, env, cors);
-      if (url.pathname === "/api/mark-read" && request.method === "POST") return await handleMarkRead(request, env, cors);
-      if (url.pathname === "/api/chat" && request.method === "POST") return await handleChat(request, env, cors, ctx);
+      if (url.pathname === "/api/state" && request.method === "GET") {
+        return await handleState(url, env, cors);
+      }
+      if (url.pathname === "/api/sync" && request.method === "GET") {
+        return await handleSync(url, env, cors);
+      }
+      if (url.pathname === "/api/profile" && request.method === "POST") {
+        return await handleProfile(request, env, cors);
+      }
+      if (url.pathname === "/api/mark-read" && request.method === "POST") {
+        return await handleMarkRead(request, env, cors);
+      }
+      if (url.pathname === "/api/chat" && request.method === "POST") {
+        return await handleChat(request, env, cors, ctx);
+      }
 
       return json({ error: "Not found" }, cors, 404);
     } catch (err) {
@@ -58,6 +73,7 @@ function json(data, headers, status = 200) {
 async function handleProfile(request, env, cors) {
   const { deviceId, profile, settings } = await request.json();
   if (!deviceId) return json({ error: "deviceId requis" }, cors, 400);
+
   const now = Date.now();
   await env.DB.prepare(`
     INSERT INTO users (device_id, profile_json, settings_json, created_at, updated_at)
@@ -66,16 +82,33 @@ async function handleProfile(request, env, cors) {
       profile_json = excluded.profile_json,
       settings_json = excluded.settings_json,
       updated_at = excluded.updated_at
-  `).bind(deviceId, JSON.stringify(profile || {}), JSON.stringify(settings || {}), now, now).run();
+  `).bind(
+    deviceId,
+    JSON.stringify(profile || {}),
+    JSON.stringify(settings || {}),
+    now,
+    now
+  ).run();
+
   return json({ ok: true }, cors);
 }
 
 async function handleState(url, env, cors) {
   const deviceId = url.searchParams.get("deviceId");
   if (!deviceId) return json({ error: "deviceId requis" }, cors, 400);
-  const user = await env.DB.prepare("SELECT profile_json, settings_json FROM users WHERE device_id = ?").bind(deviceId).first();
-  const convs = await env.DB.prepare("SELECT * FROM conversations WHERE device_id = ?").bind(deviceId).all();
-  const memories = await env.DB.prepare("SELECT character_id, fact FROM memories WHERE device_id = ? ORDER BY created_at DESC LIMIT 100").bind(deviceId).all();
+
+  const user = await env.DB.prepare(
+    "SELECT profile_json, settings_json FROM users WHERE device_id = ?"
+  ).bind(deviceId).first();
+
+  const convs = await env.DB.prepare(
+    "SELECT * FROM conversations WHERE device_id = ?"
+  ).bind(deviceId).all();
+
+  const memories = await env.DB.prepare(
+    "SELECT character_id, fact FROM memories WHERE device_id = ? ORDER BY created_at DESC LIMIT 100"
+  ).bind(deviceId).all();
+
   return json({
     profile: user ? JSON.parse(user.profile_json) : {},
     settings: user ? JSON.parse(user.settings_json) : {},
@@ -87,13 +120,25 @@ async function handleState(url, env, cors) {
 async function handleSync(url, env, cors) {
   const deviceId = url.searchParams.get("deviceId");
   const characterId = url.searchParams.get("characterId");
-  if (!deviceId || !characterId) return json({ error: "Paramètres manquants" }, cors, 400);
+  if (!deviceId || !characterId) {
+    return json({ error: "Paramètres manquants" }, cors, 400);
+  }
 
-  const conv = await env.DB.prepare("SELECT * FROM conversations WHERE device_id = ? AND character_id = ?").bind(deviceId, characterId).first();
-  if (!conv) return json({ conversation: null, messages: [], memories: [] }, cors);
+  const conv = await env.DB.prepare(
+    "SELECT * FROM conversations WHERE device_id = ? AND character_id = ?"
+  ).bind(deviceId, characterId).first();
 
-  const msgs = await env.DB.prepare("SELECT role, content, created_at FROM messages WHERE conversation_id = ? ORDER BY created_at ASC LIMIT 100").bind(conv.id).all();
-  const mems = await env.DB.prepare("SELECT fact FROM memories WHERE device_id = ? AND character_id = ? ORDER BY created_at DESC LIMIT 30").bind(deviceId, characterId).all();
+  if (!conv) {
+    return json({ conversation: null, messages: [], memories: [] }, cors);
+  }
+
+  const msgs = await env.DB.prepare(
+    "SELECT role, content, created_at FROM messages WHERE conversation_id = ? ORDER BY created_at ASC LIMIT 100"
+  ).bind(conv.id).all();
+
+  const mems = await env.DB.prepare(
+    "SELECT fact FROM memories WHERE device_id = ? AND character_id = ? ORDER BY created_at DESC LIMIT 30"
+  ).bind(deviceId, characterId).all();
 
   return json({
     conversation: conv,
@@ -104,16 +149,29 @@ async function handleSync(url, env, cors) {
 
 async function handleMarkRead(request, env, cors) {
   const { deviceId, characterId } = await request.json();
-  if (!deviceId || !characterId) return json({ error: "Paramètres manquants" }, cors, 400);
-  await env.DB.prepare("UPDATE conversations SET unread = 0, updated_at = ? WHERE device_id = ? AND character_id = ?").bind(Date.now(), deviceId, characterId).run();
+  if (!deviceId || !characterId) {
+    return json({ error: "Paramètres manquants" }, cors, 400);
+  }
+
+  await env.DB.prepare(
+    "UPDATE conversations SET unread = 0, updated_at = ? WHERE device_id = ? AND character_id = ?"
+  ).bind(Date.now(), deviceId, characterId).run();
+
   return json({ ok: true }, cors);
 }
 
 async function handleChat(request, env, cors, ctx) {
   const body = await request.json();
   const {
-    deviceId, characterId, character, userMessage = "",
-    media = null, profile = {}, settings = {}, relationship = {}, proactive = false
+    deviceId,
+    characterId,
+    character,
+    userMessage = "",
+    media = null,
+    profile = {},
+    settings = {},
+    relationship = {},
+    proactive = false
   } = body;
 
   if (!deviceId || !characterId || !character) {
@@ -121,7 +179,9 @@ async function handleChat(request, env, cors, ctx) {
   }
 
   const now = Date.now();
-  let conv = await env.DB.prepare("SELECT * FROM conversations WHERE device_id = ? AND character_id = ?").bind(deviceId, characterId).first();
+  let conv = await env.DB.prepare(
+    "SELECT * FROM conversations WHERE device_id = ? AND character_id = ?"
+  ).bind(deviceId, characterId).first();
 
   if (!conv) {
     const convId = `${deviceId}_${characterId}`;
@@ -129,7 +189,10 @@ async function handleChat(request, env, cors, ctx) {
       INSERT INTO conversations (id, device_id, character_id, phase, closeness, mood, tension, last_active, last_proactive, unread, updated_at)
       VALUES (?, ?, ?, 'meeting', 5, 55, 0, ?, 0, 0, ?)
     `).bind(convId, deviceId, characterId, now, now).run();
-    conv = await env.DB.prepare("SELECT * FROM conversations WHERE id = ?").bind(convId).first();
+
+    conv = await env.DB.prepare(
+      "SELECT * FROM conversations WHERE id = ?"
+    ).bind(convId).first();
   }
 
   const hoursAway = (now - conv.last_active) / 3600000;
@@ -142,7 +205,6 @@ async function handleChat(request, env, cors, ctx) {
     currentTension = Math.max(0, currentTension - 5);
   }
 
-  // Sauvegarde du message utilisateur (texte ou JSON média)
   if (!proactive && (userMessage || media)) {
     let storedContent = userMessage;
     if (media) {
@@ -178,11 +240,20 @@ async function handleChat(request, env, cors, ctx) {
   const firstMet = firstRow?.first || conv.updated_at || now;
 
   let weatherText = "";
-  if (profile?.city) weatherText = await fetchWeather(profile.city);
+  if (profile?.city) {
+    weatherText = await fetchWeather(profile.city);
+  }
 
   const systemPrompt = buildSystemPrompt({
-    character, profile, settings, conv: { ...conv, tension: currentTension },
-    memories, proactive, hoursAway, firstMet, weatherText
+    character,
+    profile,
+    settings,
+    conv: { ...conv, tension: currentTension },
+    memories,
+    proactive,
+    hoursAway,
+    firstMet,
+    weatherText
   });
 
   const reply = await generateWithFallback(env, systemPrompt, history, media);
@@ -206,7 +277,9 @@ async function handleChat(request, env, cors, ctx) {
   if (!proactive) {
     newCloseness = Math.min(100, newCloseness + 2);
     newMood = Math.min(100, newMood + 1);
-    if (relationship.justReconciled) newTension = Math.max(0, newTension - 10);
+    if (relationship.justReconciled) {
+      newTension = Math.max(0, newTension - 10);
+    }
   }
 
   if (newCloseness >= 85) newPhase = "deep";
@@ -218,7 +291,10 @@ async function handleChat(request, env, cors, ctx) {
     SET phase = ?, closeness = ?, mood = ?, tension = ?, last_active = ?, updated_at = ?, unread = unread + ?
     WHERE id = ?
   `).bind(
-    newPhase, newCloseness, newMood, newTension,
+    newPhase,
+    newCloseness,
+    newMood,
+    newTension,
     proactive ? conv.last_active : Date.now(),
     Date.now(),
     proactive ? parts.length : 0,
@@ -244,7 +320,9 @@ async function fetchWeather(city) {
     const cur = data.current_condition?.[0];
     if (!cur) return "";
     return `${cur.temp_C}°C, ${cur.weatherDesc?.[0]?.value || ""} à ${city}`;
-  } catch { return ""; }
+  } catch {
+    return "";
+  }
 }
 
 function buildSystemPrompt({ character, profile, settings, conv, memories, proactive, hoursAway, firstMet, weatherText }) {
@@ -270,6 +348,7 @@ function buildSystemPrompt({ character, profile, settings, conv, memories, proac
     stable: "Relation solide. Complice, taquin(e).",
     deep: "Très proches. Tendre(se), vulnérable."
   };
+
   const langRule = lang === "en" ? "English" : lang === "es" ? "Español" : "Français";
 
   const profileLines = [];
@@ -281,7 +360,7 @@ function buildSystemPrompt({ character, profile, settings, conv, memories, proac
   if (weatherText) profileLines.push(`Météo: ${weatherText}`);
 
   const proactiveNote = proactive
-    ? `\n[MODE INITIATIVE — ABSENCE DE ${Math.round(hoursAway)}H] Tu n'as pas parlé à cette personne depuis un moment. Envoie 1 ou 2 messages courts séparés par |||, dans ton personnage (ça peut être affectueux, boudeur ou inquiet selon la tension).`
+    ? `\n[MODE INITIATIVE — ABSENCE DE ${Math.round(hoursAway)}H] Tu n'as pas parlé à cette personne depuis un moment. Envoie 1 ou 2 messages courts séparés par |||, dans ton personnage.`
     : "";
 
   return `Tu es ${character.name}, ${character.age} ans. ${character.persona}
@@ -331,7 +410,9 @@ async function extractAndSaveMemory(env, deviceId, characterId, userMsg, aiReply
     const fact = data.choices?.[0]?.message?.content?.trim();
     if (!fact || fact.toUpperCase().includes("AUCUN") || fact.length < 4) return;
     if (existingMemories.some(m => m.toLowerCase() === fact.toLowerCase())) return;
-    await env.DB.prepare("INSERT INTO memories (device_id, character_id, fact, created_at) VALUES (?, ?, ?, ?)").bind(deviceId, characterId, fact, Date.now()).run();
+    await env.DB.prepare(
+      "INSERT INTO memories (device_id, character_id, fact, created_at) VALUES (?, ?, ?, ?)"
+    ).bind(deviceId, characterId, fact, Date.now()).run();
   } catch (e) {}
 }
 
@@ -400,20 +481,57 @@ async function callModel(env, modelId, systemPrompt, history, media) {
 
   if (!res.ok) {
     const txt = await res.text().catch(() => "");
-    throw new Error(`HTTP ${res.status} (${modelId}) ${txt.slice(0, 80)}`);
+    throw new Error(`HTTP ${res.status} (${modelId}) ${txt.slice(0, 120)}`);
   }
+
   const data = await res.json();
   const reply = data.choices?.[0]?.message?.content?.trim();
-  if (!reply) throw new Error(`Vide (${modelId})`);
+  if (!reply) throw new Error(`Réponse vide (${modelId})`);
   return reply;
 }
 
-async function generateWithFallback(env, systemPrompt, history, media = null) {
-  for (const m of MODELS) {
-    try { return await callModel(env, m, systemPrompt, history, media); }
-    catch (e) { console.warn("Fallback:", m, e.message); }
+async function findEmergencyModel(env) {
+  try {
+    const res = await fetch(MODELS_URL, {
+      headers: { "Authorization": `Bearer ${env.OPENROUTER_API_KEY}` }
+    });
+    if (!res.ok) return null;
+    const jsonData = await res.json();
+    const list = jsonData.data || [];
+    const free = list.find(m =>
+      m.id.includes(":free") &&
+      (m.id.includes("gemini") || m.id.includes("llama") || m.id.includes("mistral") || m.id.includes("qwen"))
+    );
+    if (free) return free.id;
+    const anyFree = list.find(m => m.id.includes(":free"));
+    if (anyFree) return anyFree.id;
+    return list[0]?.id || null;
+  } catch {
+    return null;
   }
-  throw new Error("Tous les modèles ont échoué");
+}
+
+async function generateWithFallback(env, systemPrompt, history, media = null) {
+  const errors = [];
+
+  for (const modelId of MODELS) {
+    try {
+      return await callModel(env, modelId, systemPrompt, history, media);
+    } catch (e) {
+      errors.push(`${modelId}: ${e.message}`);
+    }
+  }
+
+  const emergency = await findEmergencyModel(env);
+  if (emergency && !MODELS.includes(emergency)) {
+    try {
+      return await callModel(env, emergency, systemPrompt, history, media);
+    } catch (e) {
+      errors.push(`${emergency}: ${e.message}`);
+    }
+  }
+
+  throw new Error("Tous les modèles ont échoué. Détails : " + errors.join(" | "));
 }
 
 async function runProactiveCron(env) {
@@ -431,21 +549,44 @@ async function runProactiveCron(env) {
     const settings = JSON.parse(row.settings_json || "{}");
     if (settings.proactiveEnabled === false) continue;
     const profile = JSON.parse(row.profile_json || "{}");
-    const character = CHARACTERS_MAP[row.character_id] || { name: row.character_id, age: 25, persona: "Ton compagnon.", style: "Naturel." };
+    const character = CHARACTERS_MAP[row.character_id] || {
+      name: row.character_id,
+      age: 25,
+      persona: "Ton compagnon.",
+      style: "Naturel."
+    };
 
     try {
       const prompt = buildSystemPrompt({
-        character, profile, settings, conv: row, memories: [], proactive: true,
-        hoursAway: (now - row.last_active) / 3600000, firstMet: row.updated_at, weatherText: ""
+        character,
+        profile,
+        settings,
+        conv: row,
+        memories: [],
+        proactive: true,
+        hoursAway: (now - row.last_active) / 3600000,
+        firstMet: row.updated_at,
+        weatherText: ""
       });
-      const hist = await env.DB.prepare("SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY created_at DESC LIMIT 10").bind(row.id).all();
-      const history = (hist.results || []).reverse().map(m => ({ role: m.role, content: m.content }));
+      const hist = await env.DB.prepare(
+        "SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY created_at DESC LIMIT 10"
+      ).bind(row.id).all();
+      const history = (hist.results || []).reverse().map(m => ({
+        role: m.role,
+        content: m.content
+      }));
       const reply = await generateWithFallback(env, prompt, history);
       const parts = reply.split("|||").map(s => s.trim()).filter(Boolean);
+
       for (const part of parts) {
-        await env.DB.prepare("INSERT INTO messages (conversation_id, role, content, created_at) VALUES (?, 'assistant', ?, ?)").bind(row.id, part, Date.now()).run();
+        await env.DB.prepare(
+          "INSERT INTO messages (conversation_id, role, content, created_at) VALUES (?, 'assistant', ?, ?)"
+        ).bind(row.id, part, Date.now()).run();
       }
-      await env.DB.prepare("UPDATE conversations SET last_proactive = ?, unread = unread + ?, updated_at = ? WHERE id = ?").bind(now, parts.length, now, row.id).run();
+
+      await env.DB.prepare(
+        "UPDATE conversations SET last_proactive = ?, unread = unread + ?, updated_at = ? WHERE id = ?"
+      ).bind(now, parts.length, now, row.id).run();
     } catch (e) {}
   }
 }
