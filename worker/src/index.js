@@ -1,13 +1,45 @@
-const MODELS = [
-  "google/gemini-3-flash-preview",
-  "google/gemini-3.5-flash-lite",
-  "openrouter/pony-alpha",
-  "tngtech/tng-r1t-chimera:free"
-];
+// ============================================================
+// VEYRA WORKER — Routeur multi-fournisseurs (Gemini / Groq / OpenRouter)
+// ============================================================
 
-const MEMORY_MODEL = "google/gemini-3.5-flash-lite";
-const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
-const MODELS_URL = "https://openrouter.ai/api/v1/models";
+const PROVIDERS = {
+  gemini: {
+    name: "gemini",
+    url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+    keyEnv: "GEMINI_API_KEY",
+    models: {
+      text: ["gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemma-4-31b-it"],
+      audio: ["gemini-3-flash-preview", "gemini-3.5-flash-lite"],
+      vision: ["gemini-3-flash-preview", "gemini-3.5-flash-lite"]
+    }
+  },
+  groq: {
+    name: "groq",
+    url: "https://api.groq.com/openai/v1/chat/completions",
+    keyEnv: "GROQ_API_KEY",
+    models: {
+      text: ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"],
+      audio: [],
+      vision: []
+    }
+  },
+  openrouter: {
+    name: "openrouter",
+    url: "https://openrouter.ai/api/v1/chat/completions",
+    keyEnv: "OPENROUTER_API_KEY",
+    models: {
+      text: [
+        "google/gemma-4-31b-it:free",
+        "liquid/lfm-3-1.7b:free",
+        "nvidia/nemotron-3.5-lightning:free"
+      ],
+      audio: [],
+      vision: []
+    }
+  }
+};
+
+const MEMORY_MODEL = { provider: "gemini", model: "gemini-3.5-flash-lite" };
 
 const CHARACTERS_MAP = {
   leo: { name: "Léo", age: 26, persona: "Rebelle tatoué, mécanicien moto, loyal et protecteur.", style: "Direct, brusque, taquin." },
@@ -33,7 +65,14 @@ export default {
     const url = new URL(request.url);
     try {
       if (url.pathname === "/api/health") {
-        return json({ ok: true, app: "veyra", db: !!env.DB, key: !!env.OPENROUTER_API_KEY }, cors);
+        return json({
+          ok: true,
+          app: "veyra",
+          db: !!env.DB,
+          gemini: !!env.GEMINI_API_KEY,
+          groq: !!env.GROQ_API_KEY,
+          openrouter: !!env.OPENROUTER_API_KEY
+        }, cors);
       }
       if (url.pathname === "/api/state" && request.method === "GET") return await handleState(url, env, cors);
       if (url.pathname === "/api/sync" && request.method === "GET") return await handleSync(url, env, cors);
@@ -55,6 +94,7 @@ function json(data, headers, status = 200) {
   return new Response(JSON.stringify(data), { status, headers });
 }
 
+// ================= PROFIL / ÉTAT / SYNC =================
 async function handleProfile(request, env, cors) {
   const { deviceId, profile, settings } = await request.json();
   if (!deviceId) return json({ error: "deviceId requis" }, cors, 400);
@@ -102,6 +142,7 @@ async function handleMarkRead(request, env, cors) {
   return json({ ok: true }, cors);
 }
 
+// ================= CHAT =================
 async function handleChat(request, env, cors, ctx) {
   const body = await request.json();
   const {
@@ -252,34 +293,57 @@ Règles :
 - 2 à 4 phrases, style SMS ou oral naturel, sans markdown.`;
 }
 
+// ================= MÉMOIRE AUTO =================
 async function extractAndSaveMemory(env, deviceId, characterId, userMsg, aiReply, existingMemories) {
   try {
     const prompt = `Extrait UN seul fait durable sur l'utilisateur. Réponds par une phrase courte en français ou "AUCUN".\nUtilisateur: ${userMsg}\nRéponse: ${aiReply}`;
-    const res = await fetch(OPENROUTER_URL, {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${env.OPENROUTER_API_KEY}`,
-        "Content-Type": "application/json",
-        "HTTP-Referer": "https://veyra.app",
-        "X-Title": "Veyra Memory"
-      },
-      body: JSON.stringify({
-        model: MEMORY_MODEL,
-        messages: [{ role: "user", content: prompt }],
-        temperature: 0.3,
-        max_tokens: 60
-      })
-    });
-    if (!res.ok) return;
-    const data = await res.json();
-    const fact = data.choices?.[0]?.message?.content?.trim();
+    const res = await callProvider(env, "gemini", MEMORY_MODEL.model, [{ role: "user", content: prompt }], 0.3, 60);
+    const fact = res.trim();
     if (!fact || fact.toUpperCase().includes("AUCUN") || fact.length < 4) return;
     if (existingMemories.some(m => m.toLowerCase() === fact.toLowerCase())) return;
     await env.DB.prepare("INSERT INTO memories (device_id, character_id, fact, created_at) VALUES (?, ?, ?, ?)").bind(deviceId, characterId, fact, Date.now()).run();
   } catch (e) {}
 }
 
-async function callModel(env, modelId, systemPrompt, history, media) {
+// ================= APPEL D'UN FOURNISSEUR =================
+async function callProvider(env, providerName, modelId, messages, temperature = 0.88, maxTokens = 380) {
+  const provider = PROVIDERS[providerName];
+  if (!provider) throw new Error(`Fournisseur inconnu: ${providerName}`);
+
+  const apiKey = env[provider.keyEnv];
+  if (!apiKey) throw new Error(`Clé manquante pour ${providerName}`);
+
+  const res = await fetch(provider.url, {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      "HTTP-Referer": "https://veyra.app",
+      "X-Title": "Veyra"
+    },
+    body: JSON.stringify({
+      model: modelId,
+      messages,
+      temperature,
+      max_tokens: maxTokens
+    })
+  });
+
+  if (!res.ok) {
+    const txt = await res.text().catch(() => "");
+    throw new Error(`HTTP ${res.status} (${modelId}) ${txt.slice(0, 150)}`);
+  }
+  const data = await res.json();
+  const reply = data.choices?.[0]?.message?.content?.trim();
+  if (!reply) throw new Error(`Réponse vide (${modelId})`);
+  return reply;
+}
+
+// ================= ROUTEUR INTELLIGENT =================
+async function generateWithFallback(env, systemPrompt, history, media = null) {
+  const errors = [];
+
+  // 1. Construire les messages (historique + média éventuel)
   const messages = [{ role: "system", content: systemPrompt }];
 
   const past = history.slice(0, -1);
@@ -296,73 +360,71 @@ async function callModel(env, modelId, systemPrompt, history, media) {
     }
   });
 
-  if (media) {
-    if (media.type === "audio" && media.data) {
-      const base64 = media.data.includes(",") ? media.data.split(",")[1] : media.data;
-      messages.push({
-        role: "user",
-        content: [
-          { type: "text", text: "Écoute mon message vocal et réponds-moi directement." },
-          { type: "input_audio", input_audio: { data: base64, format: "wav" } }
-        ]
-      });
-    } else if (media.type === "image" && media.data?.startsWith("data:image")) {
-      messages.push({
-        role: "user",
-        content: [
-          { type: "text", text: media.caption || "Regarde cette photo." },
-          { type: "image_url", image_url: { url: media.data } }
-        ]
-      });
-    } else if (last) {
-      messages.push(last);
-    }
+  // 2. Déterminer le type de contenu
+  const hasAudio = media && media.type === "audio" && media.data;
+  const hasImage = media && media.type === "image" && media.data?.startsWith("data:image");
+
+  if (hasAudio) {
+    const base64 = media.data.includes(",") ? media.data.split(",")[1] : media.data;
+    messages.push({
+      role: "user",
+      content: [
+        { type: "text", text: "Écoute mon message vocal et réponds-moi directement." },
+        { type: "input_audio", input_audio: { data: base64, format: "wav" } }
+      ]
+    });
+  } else if (hasImage) {
+    messages.push({
+      role: "user",
+      content: [
+        { type: "text", text: media.caption || "Regarde cette photo." },
+        { type: "image_url", image_url: { url: media.data } }
+      ]
+    });
   } else if (last) {
     messages.push(last);
   }
 
-  const res = await fetch(OPENROUTER_URL, {
-    method: "POST",
-    headers: {
-      "Authorization": `Bearer ${env.OPENROUTER_API_KEY}`,
-      "Content-Type": "application/json",
-      "HTTP-Referer": "https://veyra.app",
-      "X-Title": "Veyra"
-    },
-    body: JSON.stringify({
-      model: modelId,
-      messages,
-      temperature: 0.88,
-      max_tokens: 380
-    })
-  });
+  // 3. Ordre de priorité selon le type de contenu
+  let providerOrder;
 
-  if (!res.ok) {
-    const txt = await res.text().catch(() => "");
-    throw new Error(`HTTP ${res.status} (${modelId}) ${txt.slice(0, 140)}`);
+  if (hasAudio) {
+    // L'audio n'est supporté que par Gemini
+    providerOrder = ["gemini"];
+  } else if (hasImage) {
+    // Les images : Gemini en priorité, OpenRouter en secours
+    providerOrder = ["gemini", "openrouter"];
+  } else {
+    // Texte : les 3 fournisseurs dans l'ordre de préférence
+    providerOrder = ["gemini", "groq", "openrouter"];
   }
-  const data = await res.json();
-  const reply = data.choices?.[0]?.message?.content?.trim();
-  if (!reply) throw new Error(`Vide (${modelId})`);
-  return reply;
-}
 
-async function generateWithFallback(env, systemPrompt, history, media = null) {
-  const errors = [];
-  const modelsToTry = media?.type === "audio"
-    ? ["google/gemini-3-flash-preview", "google/gemini-3.5-flash-lite"]
-    : MODELS;
+  // 4. Essayer chaque fournisseur
+  for (const providerName of providerOrder) {
+    const provider = PROVIDERS[providerName];
+    if (!provider) continue;
 
-  for (const modelId of modelsToTry) {
-    try {
-      return await callModel(env, modelId, systemPrompt, history, media);
-    } catch (e) {
-      errors.push(`${modelId}: ${e.message}`);
+    const models = hasAudio
+      ? provider.models.audio
+      : hasImage
+        ? provider.models.vision
+        : provider.models.text;
+
+    if (!models || !models.length) continue;
+
+    for (const modelId of models) {
+      try {
+        return await callProvider(env, providerName, modelId, messages, 0.88, 380);
+      } catch (e) {
+        errors.push(`${providerName}/${modelId}: ${e.message}`);
+      }
     }
   }
-  throw new Error("Tous les modèles ont échoué. Détails : " + errors.join(" | "));
+
+  throw new Error("Tous les fournisseurs ont échoué. Détails : " + errors.join(" | "));
 }
 
+// ================= CRON PROACTIF =================
 async function runProactiveCron(env) {
   console.log("Cron Veyra:", new Date().toISOString());
 }
