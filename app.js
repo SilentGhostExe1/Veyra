@@ -12,7 +12,8 @@ const App = {
     recognition: null,
     micEnabled: true,
     speakerEnabled: true,
-    sending: false
+    sending: false,
+    ttsSpeaking: false
   },
 
   init() {
@@ -620,7 +621,17 @@ const App = {
     Storage.save(this.state);
 
     if (this.call.active && this.call.speakerEnabled && res.replies?.length) {
-      this.speakText(res.replies[res.replies.length - 1], this.currentChar);
+      if (this.call.recognition) {
+        try { this.call.recognition.abort(); } catch (e) {}
+        this.call.recognition = null;
+      }
+      this.speakText(res.replies[res.replies.length - 1], this.currentChar, () => {
+        if (this.call.active && this.call.micEnabled) {
+          this.startSpeechRecognition();
+        }
+      });
+    } else if (this.call.active && this.call.micEnabled && !this.call.recognition) {
+      this.startSpeechRecognition();
     }
   },
 
@@ -652,8 +663,11 @@ const App = {
     setTimeout(() => { box.scrollTop = box.scrollHeight; }, 40);
   },
 
-  speakText(text, character) {
-    if (!("speechSynthesis" in window) || !text) return;
+  speakText(text, character, onDone = null) {
+    if (!("speechSynthesis" in window) || !text) {
+      if (onDone) onDone();
+      return;
+    }
     try {
       window.speechSynthesis.cancel();
       const clean = text.replace(/[*_`~]/g, "");
@@ -662,8 +676,22 @@ const App = {
       utter.lang = langMap[I18N.lang] || "fr-FR";
       utter.pitch = character?.voice?.pitch ?? 1;
       utter.rate = character?.voice?.rate ?? 1;
+
+      if (this.call.active) this.call.ttsSpeaking = true;
+
+      const finish = () => {
+        if (this.call.active) this.call.ttsSpeaking = false;
+        if (onDone) onDone();
+      };
+
+      utter.onend = finish;
+      utter.onerror = finish;
+
       window.speechSynthesis.speak(utter);
-    } catch (e) {}
+    } catch (e) {
+      if (this.call.active) this.call.ttsSpeaking = false;
+      if (onDone) onDone();
+    }
   },
 
   // ================= APPEL VOCAL =================
@@ -678,10 +706,11 @@ const App = {
     this.call.micEnabled = true;
     this.call.speakerEnabled = true;
     this.call.sending = false;
+    this.call.ttsSpeaking = false;
 
     this.$("call-avatar").src = this.currentChar.image;
     this.$("call-name").textContent = this.currentChar.name;
-    this.$("call-status").textContent = "Appel vocal en cours...";
+    this.$("call-status").textContent = "Connexion...";
     this.$("call-transcript").textContent = "";
     this.$("call-overlay").classList.add("active");
 
@@ -693,8 +722,6 @@ const App = {
       this.$("call-timer").textContent = `${mm}:${ss}`;
     }, 1000);
 
-    this.startSpeechRecognition();
-
     const welcome = I18N.lang === "en"
       ? "Hey, I'm here."
       : I18N.lang === "es"
@@ -702,7 +729,22 @@ const App = {
       : "Allô ? Je t'écoute.";
 
     this.$("call-transcript").textContent = welcome;
-    this.speakText(welcome, this.currentChar);
+
+    // Attendre la fin de la voix d'accueil avant d'ouvrir le micro
+    this.speakText(welcome, this.currentChar, () => {
+      if (this.call.active && this.call.micEnabled) {
+        this.$("call-status").textContent = "Appel vocal en cours...";
+        this.startSpeechRecognition();
+      }
+    });
+
+    // Filet de sécurité si TTS ne déclenche pas onend
+    setTimeout(() => {
+      if (this.call.active && this.call.micEnabled && !this.call.recognition && !this.call.ttsSpeaking) {
+        this.$("call-status").textContent = "Appel vocal en cours...";
+        this.startSpeechRecognition();
+      }
+    }, 2500);
   },
 
   startSpeechRecognition() {
@@ -712,8 +754,11 @@ const App = {
       return;
     }
 
+    if (this.call.ttsSpeaking) return;
+
     if (this.call.recognition) {
-      try { this.call.recognition.stop(); } catch (e) {}
+      try { this.call.recognition.abort(); } catch (e) {}
+      this.call.recognition = null;
     }
 
     const rec = new SR();
@@ -722,8 +767,14 @@ const App = {
     rec.continuous = true;
     rec.interimResults = true;
 
+    rec.onstart = () => {
+      if (this.call.active) {
+        this.$("call-status").textContent = "Appel vocal en cours...";
+      }
+    };
+
     rec.onresult = async (event) => {
-      if (!this.call.active || !this.call.micEnabled || this.call.sending || this.busy) return;
+      if (!this.call.active || !this.call.micEnabled || this.call.sending || this.busy || this.call.ttsSpeaking) return;
 
       let finalTranscript = "";
       for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -747,22 +798,26 @@ const App = {
     };
 
     rec.onerror = (event) => {
-      console.warn("SpeechRecognition error:", event.error);
-      if (event.error === "not-allowed") {
-        this.$("call-status").textContent = "Micro bloqué : autorise le micro dans les réglages du navigateur.";
+      console.error("SpeechRecognition error:", event.error);
+      if (this.call.active) {
+        this.$("call-status").textContent = `Erreur micro : ${event.error}`;
       }
     };
 
     rec.onend = () => {
-      if (this.call.active && this.call.micEnabled) {
+      if (this.call.active && this.call.micEnabled && !this.call.sending && !this.call.ttsSpeaking) {
         setTimeout(() => {
-          try { rec.start(); } catch (e) {}
-        }, 300);
+          if (this.call.active && this.call.micEnabled && !this.call.sending && !this.call.ttsSpeaking) {
+            try { this.startSpeechRecognition(); } catch (e) {}
+          }
+        }, 800);
       }
     };
 
     this.call.recognition = rec;
-    try { rec.start(); } catch (e) {
+    try {
+      rec.start();
+    } catch (e) {
       console.warn("Start recognition error:", e);
     }
   },
@@ -771,13 +826,14 @@ const App = {
     this.call.active = false;
     this.call.micEnabled = false;
     this.call.sending = false;
+    this.call.ttsSpeaking = false;
 
     if (this.call.timer) {
       clearInterval(this.call.timer);
       this.call.timer = null;
     }
     if (this.call.recognition) {
-      try { this.call.recognition.stop(); } catch (e) {}
+      try { this.call.recognition.abort(); } catch (e) {}
       this.call.recognition = null;
     }
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
@@ -843,7 +899,9 @@ const App = {
     };
 
     this.voiceNoteRec = rec;
-    try { rec.start(); } catch (e) {
+    try {
+      rec.start();
+    } catch (e) {
       this.$("btn-mic").classList.remove("active");
       this.voiceNoteRec = null;
     }
@@ -892,8 +950,9 @@ const App = {
       this.call.micEnabled = !this.call.micEnabled;
       this.$("call-mic-toggle").classList.toggle("active", this.call.micEnabled);
       if (!this.call.micEnabled && this.call.recognition) {
-        try { this.call.recognition.stop(); } catch (e) {}
-      } else if (this.call.micEnabled && this.call.active) {
+        try { this.call.recognition.abort(); } catch (e) {}
+        this.call.recognition = null;
+      } else if (this.call.micEnabled && this.call.active && !this.call.ttsSpeaking) {
         this.startSpeechRecognition();
       }
     };
@@ -903,6 +962,7 @@ const App = {
       this.$("call-speaker-toggle").classList.toggle("active", this.call.speakerEnabled);
       if (!this.call.speakerEnabled && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
+        this.call.ttsSpeaking = false;
       }
     };
   }
