@@ -22,12 +22,16 @@ const App = {
     this.bindEvents();
   },
 
-  $(id) { return document.getElementById(id); },
+  $(id) {
+    return document.getElementById(id);
+  },
 
   switchTab(tab) {
     ["home", "chats", "bonds", "settings"].forEach(t => {
-      this.$(`tab-${t}`).classList.toggle("active", t === tab);
+      const el = this.$(`tab-${t}`);
+      if (el) el.classList.toggle("active", t === tab);
     });
+
     document.querySelectorAll(".nav-item").forEach(btn => {
       btn.classList.toggle("active", btn.dataset.tab === tab);
     });
@@ -53,8 +57,11 @@ const App = {
     const box = this.$("home-user-avatar");
     if (!box) return;
     const p = this.state.userProfile;
-    if (p.avatar) box.innerHTML = `<img src="${p.avatar}" alt="">`;
-    else box.textContent = (p.name || "V").slice(0, 1).toUpperCase();
+    if (p.avatar) {
+      box.innerHTML = `<img src="${p.avatar}" alt="">`;
+    } else {
+      box.textContent = (p.name || "V").slice(0, 1).toUpperCase();
+    }
   },
 
   renderCharacterGrid() {
@@ -149,7 +156,7 @@ const App = {
   },
 
   getPreviewText(m) {
-    if (!m.content) return "";
+    if (!m || !m.content) return "";
     if (m.content.startsWith("{")) {
       try {
         const obj = JSON.parse(m.content);
@@ -326,6 +333,7 @@ const App = {
     this.$("rel-mood").textContent = icon;
 
     const banner = this.$("conflict-banner");
+    if (!banner) return;
     if (tension >= 65) {
       banner.style.display = "block";
       banner.textContent = "💔 Dispute en cours — il/elle attend des excuses ou une explication sincère.";
@@ -338,11 +346,11 @@ const App = {
   },
 
   detectUserEmotion(text) {
-    const t = text.toLowerCase();
+    const t = (text || "").toLowerCase();
     const apology = /(désol|pardon|excuse|navré|désolée|je m'en veux|désole)/.test(t);
     const love = /(je t'aime|t'es important|tu comptes|je tiens à toi|jtm|mon cœur|ma chérie|mon chéri)/.test(t);
     const aggressive = /(ferme-la|tais-toi|dégage|je te déteste|nulle|conne|idiot|stupide|fous-moi la paix)/.test(t);
-    const dry = text.trim().length <= 4 || ["ok", "oui", "non", "salut", "mdr", "bof"].includes(t.trim());
+    const dry = text.trim().length <= 4 || ["ok", "oui", "non", "salut", "mdr", "bof"].includes(text.trim());
     return { apology, love, aggressive, dry };
   },
 
@@ -370,7 +378,6 @@ const App = {
       if (wasTense && conv.tension < 25) conv.justReconciled = true;
     }
 
-    // Événement de vraie vie aléatoire (journalier / stress / jalousie)
     const roll = Math.random();
     if (roll < 0.07 && (conv.tension || 0) < 60) {
       conv.tension = Math.min(100, (conv.tension || 0) + 14);
@@ -406,6 +413,7 @@ const App = {
         this.applyServerReplies(res);
       } catch (e) {
         typing.remove();
+        console.warn("Proactive error:", e.message);
       } finally {
         this.busy = false;
         this.$("btn-send").disabled = false;
@@ -424,12 +432,14 @@ const App = {
     };
   },
 
-  // ================= MEDIA (PHOTO / VIDEO) =================
   clearPendingMedia() {
     this.pendingMedia = null;
-    this.$("media-preview-bar").style.display = "none";
-    this.$("media-preview-content").innerHTML = "";
-    this.$("media-input").value = "";
+    const bar = this.$("media-preview-bar");
+    const content = this.$("media-preview-content");
+    const input = this.$("media-input");
+    if (bar) bar.style.display = "none";
+    if (content) content.innerHTML = "";
+    if (input) input.value = "";
   },
 
   async handleMediaFile(file) {
@@ -518,7 +528,6 @@ const App = {
     });
   },
 
-  // ================= ENVOI MESSAGE =================
   async sendMessage(overrideText = null) {
     if (this.busy || !this.currentChar) return;
     const input = this.$("input");
@@ -570,7 +579,8 @@ const App = {
       this.applyServerReplies(res);
     } catch (err) {
       typing.remove();
-      this.pushLocalMessage("assistant", "⚠️ Erreur de connexion au serveur Veyra.");
+      console.error("Chat error:", err);
+      this.pushLocalMessage("assistant", "⚠️ " + (err.message || "Erreur inconnue"));
     } finally {
       this.busy = false;
       this.$("btn-send").disabled = false;
@@ -592,7 +602,6 @@ const App = {
     this.updateRelationshipUI();
     Storage.save(this.state);
 
-    // Lecture vocale automatique si en appel
     if (this.call.active && this.call.speakerEnabled && res.replies?.length) {
       this.speakText(res.replies[res.replies.length - 1], this.currentChar);
     }
@@ -626,7 +635,6 @@ const App = {
     setTimeout(() => { box.scrollTop = box.scrollHeight; }, 40);
   },
 
-  // ================= TTS (SYNTHÈSE VOCALE) =================
   speakText(text, character) {
     if (!("speechSynthesis" in window) || !text) return;
     try {
@@ -641,7 +649,6 @@ const App = {
     } catch (e) {}
   },
 
-  // ================= APPEL VOCAL =================
   startVoiceCall() {
     if (!this.currentChar) return;
     this.call.active = true;
@@ -664,7 +671,6 @@ const App = {
 
     this.startSpeechRecognition();
 
-    // Message d'accueil vocal
     const welcome = I18N.lang === "en" ? "Hey, I'm here." : I18N.lang === "es" ? "Hola, estoy aquí." : "Allô ? Je t'écoute.";
     this.$("call-transcript").textContent = welcome;
     this.speakText(welcome, this.currentChar);
@@ -739,7 +745,6 @@ const App = {
       }
     });
 
-    // Média
     this.$("btn-media").onclick = () => this.$("media-input").click();
     this.$("media-input").onchange = e => {
       const file = e.target.files?.[0];
@@ -747,7 +752,6 @@ const App = {
     };
     this.$("btn-remove-media").onclick = () => this.clearPendingMedia();
 
-    // Micro message vocal -> dictée dans l'input
     this.$("btn-mic").onclick = () => {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SR) return alert("La dictée vocale n'est pas supportée sur ce navigateur.");
@@ -761,7 +765,6 @@ const App = {
       rec.start();
     };
 
-    // Appel vocal
     this.$("btn-call").onclick = () => this.startVoiceCall();
     this.$("btn-video-pro").onclick = () => alert("📹 L'appel vidéo est réservé à la version Pro de Veyra.");
     this.$("call-end").onclick = () => this.endVoiceCall();
