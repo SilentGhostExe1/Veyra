@@ -8,22 +8,18 @@ const PROVIDERS = {
     url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
     keyEnv: "GEMINI_API_KEY",
     models: {
-      // Modèles stables en priorité, preview en dernier recours
       text: [
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite",
-        "gemma-4-31b-it",
-        "gemini-3-flash-preview"
+        "gemini-2.0-flash",
+        "gemini-2.0-flash-lite",
+        "gemini-1.5-flash"
       ],
       audio: [
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite",
-        "gemini-3-flash-preview"
+        "gemini-2.0-flash",
+        "gemini-1.5-flash"
       ],
       vision: [
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite",
-        "gemini-3-flash-preview"
+        "gemini-2.0-flash",
+        "gemini-1.5-flash"
       ]
     }
   },
@@ -33,8 +29,9 @@ const PROVIDERS = {
     keyEnv: "GROQ_API_KEY",
     models: {
       text: [
-        "openai/gpt-oss-120b",
-        "qwen/qwen3.8-27b"
+        "llama-3.3-70b-versatile",
+        "llama-3.1-8b-instant",
+        "gemma2-9b-it"
       ],
       audio: [],
       vision: []
@@ -46,17 +43,19 @@ const PROVIDERS = {
     keyEnv: "OPENROUTER_API_KEY",
     models: {
       text: [
-        "google/gemma-4-31b-it:free",
-        "liquid/lfm-3-1.7b:free",
-        "nvidia/nemotron-3.5-lightning:free"
+        "google/gemini-2.0-flash-exp:free",
+        "meta-llama/llama-3.3-70b-instruct:free",
+        "mistralai/mistral-7b-instruct:free"
       ],
       audio: [],
-      vision: []
+      vision: [
+        "google/gemini-2.0-flash-exp:free"
+      ]
     }
   }
 };
 
-const MEMORY_MODEL = { provider: "gemini", model: "gemini-3.5-flash-lite" };
+const MEMORY_MODEL = { provider: "gemini", model: "gemini-2.0-flash-lite" };
 
 const CHARACTERS_MAP = {
   leo: { name: "Léo", age: 26, persona: "Rebelle tatoué, mécanicien moto, loyal et protecteur.", style: "Direct, brusque, taquin." },
@@ -314,8 +313,7 @@ Règles :
 async function extractAndSaveMemory(env, deviceId, characterId, userMsg, aiReply, existingMemories) {
   try {
     const prompt = `Extrait UN seul fait durable sur l'utilisateur. Réponds par une phrase courte en français ou "AUCUN".\nUtilisateur: ${userMsg}\nRéponse: ${aiReply}`;
-    const res = await callProvider(env, "gemini", MEMORY_MODEL.model, [{ role: "user", content: prompt }], 0.3, 60);
-    const fact = res.trim();
+    const fact = (await callProvider(env, MEMORY_MODEL.provider, MEMORY_MODEL.model, [{ role: "user", content: prompt }], 0.3, 60)).trim();
     if (!fact || fact.toUpperCase().includes("AUCUN") || fact.length < 4) return;
     if (existingMemories.some(m => m.toLowerCase() === fact.toLowerCase())) return;
     await env.DB.prepare("INSERT INTO memories (device_id, character_id, fact, created_at) VALUES (?, ?, ?, ?)").bind(deviceId, characterId, fact, Date.now()).run();
@@ -330,12 +328,11 @@ async function callProvider(env, providerName, modelId, messages, temperature = 
   const apiKey = env[provider.keyEnv];
   if (!apiKey) throw new Error(`Clé manquante pour ${providerName}`);
 
-  // Payload nettoyé : uniquement les champs supportés par Gemini/Groq/OpenRouter
   const payload = {
     model: modelId,
     messages,
     temperature,
-    max_completion_tokens: maxTokens
+    max_tokens: maxTokens
   };
 
   const res = await fetch(provider.url, {
@@ -351,7 +348,7 @@ async function callProvider(env, providerName, modelId, messages, temperature = 
 
   if (!res.ok) {
     const txt = await res.text().catch(() => "");
-    throw new Error(`HTTP ${res.status} (${modelId}) ${txt}`);
+    throw new Error(`HTTP ${res.status} (${modelId}) ${txt.slice(0, 300)}`);
   }
   const data = await res.json();
   const reply = data.choices?.[0]?.message?.content?.trim();
@@ -363,10 +360,10 @@ async function callProvider(env, providerName, modelId, messages, temperature = 
 async function generateWithFallback(env, systemPrompt, history, media = null) {
   const errors = [];
 
-  const messages = [{ role: "system", content: systemPrompt }];
-
   const past = history.slice(0, -1);
   const last = history[history.length - 1];
+
+  const messages = [{ role: "system", content: systemPrompt }];
 
   past.forEach(m => {
     if (typeof m.content === "string" && m.content.startsWith("{")) {
