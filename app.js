@@ -3,13 +3,16 @@ const App = {
   currentChar: null,
   busy: false,
   pendingMedia: null,
+  voiceNoteRec: null,
+
   call: {
     active: false,
     startedAt: 0,
     timer: null,
     recognition: null,
     micEnabled: true,
-    speakerEnabled: true
+    speakerEnabled: true,
+    sending: false
   },
 
   init() {
@@ -24,6 +27,20 @@ const App = {
 
   $(id) {
     return document.getElementById(id);
+  },
+
+  async ensureMicPermission() {
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        return true;
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach(t => t.stop());
+      return true;
+    } catch (err) {
+      alert("Micro refusé ou indisponible : " + (err.message || err.name));
+      return false;
+    }
   },
 
   switchTab(tab) {
@@ -649,12 +666,18 @@ const App = {
     } catch (e) {}
   },
 
-  startVoiceCall() {
+  // ================= APPEL VOCAL =================
+  async startVoiceCall() {
     if (!this.currentChar) return;
+
+    const ok = await this.ensureMicPermission();
+    if (!ok) return;
+
     this.call.active = true;
     this.call.startedAt = Date.now();
     this.call.micEnabled = true;
     this.call.speakerEnabled = true;
+    this.call.sending = false;
 
     this.$("call-avatar").src = this.currentChar.image;
     this.$("call-name").textContent = this.currentChar.name;
@@ -662,6 +685,7 @@ const App = {
     this.$("call-transcript").textContent = "";
     this.$("call-overlay").classList.add("active");
 
+    if (this.call.timer) clearInterval(this.call.timer);
     this.call.timer = setInterval(() => {
       const s = Math.floor((Date.now() - this.call.startedAt) / 1000);
       const mm = String(Math.floor(s / 60)).padStart(2, "0");
@@ -671,7 +695,12 @@ const App = {
 
     this.startSpeechRecognition();
 
-    const welcome = I18N.lang === "en" ? "Hey, I'm here." : I18N.lang === "es" ? "Hola, estoy aquí." : "Allô ? Je t'écoute.";
+    const welcome = I18N.lang === "en"
+      ? "Hey, I'm here."
+      : I18N.lang === "es"
+      ? "Hola, estoy aquí."
+      : "Allô ? Je t'écoute.";
+
     this.$("call-transcript").textContent = welcome;
     this.speakText(welcome, this.currentChar);
   },
@@ -682,42 +711,142 @@ const App = {
       this.$("call-status").textContent = "Reconnaissance vocale non supportée sur ce navigateur.";
       return;
     }
+
+    if (this.call.recognition) {
+      try { this.call.recognition.stop(); } catch (e) {}
+    }
+
     const rec = new SR();
     const langMap = { fr: "fr-FR", en: "en-US", es: "es-ES" };
     rec.lang = langMap[I18N.lang] || "fr-FR";
     rec.continuous = true;
-    rec.interimResults = false;
+    rec.interimResults = true;
 
     rec.onresult = async (event) => {
-      if (!this.call.active || !this.call.micEnabled) return;
-      const last = event.results[event.results.length - 1];
-      const transcript = last[0]?.transcript?.trim();
+      if (!this.call.active || !this.call.micEnabled || this.call.sending || this.busy) return;
+
+      let finalTranscript = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const res = event.results[i];
+        if (res.isFinal) {
+          finalTranscript += res[0].transcript + " ";
+        }
+      }
+
+      const transcript = finalTranscript.trim();
       if (!transcript) return;
+
+      this.call.sending = true;
       this.$("call-transcript").textContent = `Toi : ${transcript}`;
       this.$("call-status").textContent = `${this.currentChar.name} réfléchit...`;
+
       await this.sendMessage(transcript);
+
       this.$("call-status").textContent = "Appel vocal en cours...";
+      this.call.sending = false;
     };
 
-    rec.onerror = () => {};
+    rec.onerror = (event) => {
+      console.warn("SpeechRecognition error:", event.error);
+      if (event.error === "not-allowed") {
+        this.$("call-status").textContent = "Micro bloqué : autorise le micro dans les réglages du navigateur.";
+      }
+    };
+
     rec.onend = () => {
       if (this.call.active && this.call.micEnabled) {
-        try { rec.start(); } catch (e) {}
+        setTimeout(() => {
+          try { rec.start(); } catch (e) {}
+        }, 300);
       }
     };
 
     this.call.recognition = rec;
-    try { rec.start(); } catch (e) {}
+    try { rec.start(); } catch (e) {
+      console.warn("Start recognition error:", e);
+    }
   },
 
   endVoiceCall() {
     this.call.active = false;
-    if (this.call.timer) clearInterval(this.call.timer);
+    this.call.micEnabled = false;
+    this.call.sending = false;
+
+    if (this.call.timer) {
+      clearInterval(this.call.timer);
+      this.call.timer = null;
+    }
     if (this.call.recognition) {
       try { this.call.recognition.stop(); } catch (e) {}
+      this.call.recognition = null;
     }
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     this.$("call-overlay").classList.remove("active");
+  },
+
+  // ================= DICTÉE VOCALE (BOUTON 🎤) =================
+  async startVoiceNote() {
+    if (this.voiceNoteRec) {
+      try { this.voiceNoteRec.stop(); } catch (e) {}
+      this.voiceNoteRec = null;
+      this.$("btn-mic").classList.remove("active");
+      return;
+    }
+
+    const ok = await this.ensureMicPermission();
+    if (!ok) return;
+
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      alert("La dictée vocale n'est pas supportée sur ce navigateur.");
+      return;
+    }
+
+    const rec = new SR();
+    const langMap = { fr: "fr-FR", en: "en-US", es: "es-ES" };
+    rec.lang = langMap[I18N.lang] || "fr-FR";
+    rec.continuous = false;
+    rec.interimResults = true;
+
+    this.$("btn-mic").classList.add("active");
+
+    let finalText = "";
+
+    rec.onresult = (e) => {
+      let interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const txt = e.results[i][0].transcript;
+        if (e.results[i].isFinal) finalText += txt;
+        else interim += txt;
+      }
+      const input = this.$("input");
+      if (input) {
+        input.value = (finalText + interim).trim();
+        input.style.height = "auto";
+        input.style.height = Math.min(input.scrollHeight, 110) + "px";
+      }
+    };
+
+    rec.onerror = (event) => {
+      console.warn("Dictée erreur:", event.error);
+      this.$("btn-mic").classList.remove("active");
+      this.voiceNoteRec = null;
+    };
+
+    rec.onend = async () => {
+      this.$("btn-mic").classList.remove("active");
+      this.voiceNoteRec = null;
+      const text = finalText.trim() || (this.$("input").value || "").trim();
+      if (text && !this.busy) {
+        await this.sendMessage(text);
+      }
+    };
+
+    this.voiceNoteRec = rec;
+    try { rec.start(); } catch (e) {
+      this.$("btn-mic").classList.remove("active");
+      this.voiceNoteRec = null;
+    }
   },
 
   bindEvents() {
@@ -727,6 +856,7 @@ const App = {
 
     this.$("btn-back").onclick = () => {
       this.$("screen-chat").classList.remove("active");
+      if (this.call.active) this.endVoiceCall();
       this.currentChar = null;
       this.renderCharacterGrid();
     };
@@ -752,31 +882,22 @@ const App = {
     };
     this.$("btn-remove-media").onclick = () => this.clearPendingMedia();
 
-    this.$("btn-mic").onclick = () => {
-      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) return alert("La dictée vocale n'est pas supportée sur ce navigateur.");
-      const rec = new SR();
-      const langMap = { fr: "fr-FR", en: "en-US", es: "es-ES" };
-      rec.lang = langMap[I18N.lang] || "fr-FR";
-      rec.onresult = e => {
-        const txt = e.results[0][0].transcript;
-        this.$("input").value = (this.$("input").value + " " + txt).trim();
-      };
-      rec.start();
-    };
+    this.$("btn-mic").onclick = () => this.startVoiceNote();
 
     this.$("btn-call").onclick = () => this.startVoiceCall();
     this.$("btn-video-pro").onclick = () => alert("📹 L'appel vidéo est réservé à la version Pro de Veyra.");
     this.$("call-end").onclick = () => this.endVoiceCall();
+
     this.$("call-mic-toggle").onclick = () => {
       this.call.micEnabled = !this.call.micEnabled;
       this.$("call-mic-toggle").classList.toggle("active", this.call.micEnabled);
       if (!this.call.micEnabled && this.call.recognition) {
         try { this.call.recognition.stop(); } catch (e) {}
-      } else if (this.call.micEnabled) {
+      } else if (this.call.micEnabled && this.call.active) {
         this.startSpeechRecognition();
       }
     };
+
     this.$("call-speaker-toggle").onclick = () => {
       this.call.speakerEnabled = !this.call.speakerEnabled;
       this.$("call-speaker-toggle").classList.toggle("active", this.call.speakerEnabled);
