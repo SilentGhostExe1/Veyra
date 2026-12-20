@@ -8,9 +8,13 @@ const PROVIDERS = {
     url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
     keyEnv: "GEMINI_API_KEY",
     models: {
-      text: ["gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash"],
-      audio: ["gemini-2.0-flash", "gemini-1.5-flash"],
-      vision: ["gemini-2.0-flash", "gemini-1.5-flash"]
+      text: [
+        "gemini-2.5-flash",
+        "gemini-2.5-pro",
+        "gemini-2.5-flash-lite"
+      ],
+      audio: ["gemini-2.5-flash", "gemini-2.5-pro"],
+      vision: ["gemini-2.5-flash", "gemini-2.5-pro"]
     }
   },
   groq: {
@@ -39,7 +43,7 @@ const PROVIDERS = {
   }
 };
 
-const MEMORY_MODEL = { provider: "gemini", model: "gemini-2.0-flash-lite" };
+const MEMORY_MODEL = { provider: "gemini", model: "gemini-2.5-flash-lite" };
 
 const CHARACTERS_MAP = {
   leo: { name: "Léo", age: 26, persona: "Rebelle tatoué, mécanicien moto, loyal et protecteur.", style: "Direct, brusque, taquin." },
@@ -74,6 +78,19 @@ export default {
           openrouter: !!env.OPENROUTER_API_KEY
         }, cors);
       }
+
+      // --- Endpoint de test pour valider la clé Gemini ---
+      if (url.pathname === "/api/test-gemini") {
+        try {
+          const reply = await callProvider(env, "gemini", "gemini-2.5-flash", [
+            { role: "user", content: "Réponds simplement: OK" }
+          ], 0.1, 10);
+          return json({ ok: true, reply }, cors);
+        } catch (e) {
+          return json({ ok: false, error: e.message }, cors, 500);
+        }
+      }
+
       if (url.pathname === "/api/state" && request.method === "GET") return await handleState(url, env, cors);
       if (url.pathname === "/api/sync" && request.method === "GET") return await handleSync(url, env, cors);
       if (url.pathname === "/api/profile" && request.method === "POST") return await handleProfile(request, env, cors);
@@ -312,13 +329,11 @@ async function callProvider(env, providerName, modelId, messages, temperature = 
   const apiKey = env[provider.keyEnv];
   if (!apiKey) throw new Error(`Clé manquante pour ${providerName}`);
 
-  // --- CORRECTION GEMINI : fusionner le message system dans le premier message user ---
   let finalMessages = messages;
   if (providerName === "gemini") {
     finalMessages = [];
     let systemContent = "";
 
-    // Extraire le message system
     for (const m of messages) {
       if (m.role === "system") {
         systemContent = m.content;
@@ -327,16 +342,13 @@ async function callProvider(env, providerName, modelId, messages, temperature = 
       }
     }
 
-    // Si aucun message user, en créer un avec le prompt système
     if (finalMessages.length === 0) {
       finalMessages.push({ role: "user", content: systemContent || "Bonjour" });
     } else if (systemContent) {
-      // Ajouter le prompt système au début du premier message user (qu'il soit texte ou multimédia)
       const first = finalMessages[0];
       if (typeof first.content === "string") {
         first.content = systemContent + "\n\n" + first.content;
       } else if (Array.isArray(first.content)) {
-        // Pour les messages multimédia, ajouter un bloc texte en tête
         first.content.unshift({ type: "text", text: systemContent });
       }
     }
