@@ -1,40 +1,31 @@
-const CACHE = "veyra-v1.0.0";
-const ASSETS = [
-  "./",
-  "./index.html",
-  "./style.css",
-  "./manifest.json",
-  "./version.js",
-  "./config.js",
-  "./i18n.js",
-  "./characters.js",
-  "./storage.js",
-  "./api.js",
-  "./settings.js",
-  "./app.js",
-  "./assets/icon-192.png",
-  "./assets/icon-512.png"
-];
+const CACHE = "veyra-v1.1.0";
 
-self.addEventListener("install", e => {
-  e.waitUntil(
-    caches.open(CACHE).then(c => c.addAll(ASSETS)).catch(() => {})
-  );
+self.addEventListener("install", () => {
   self.skipWaiting();
 });
 
 self.addEventListener("activate", e => {
   e.waitUntil(
-    caches.keys().then(keys =>
-      Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))
-    )
+    caches.keys()
+      .then(keys => Promise.all(keys.map(k => caches.delete(k))))
+      .then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
 
 self.addEventListener("fetch", e => {
   if (e.request.method !== "GET") return;
+
+  // Ne jamais mettre en cache les appels API / Worker Cloudflare
+  const url = new URL(e.request.url);
+  if (url.origin !== self.location.origin) return;
+
   e.respondWith(
-    caches.match(e.request).then(cached => cached || fetch(e.request).catch(() => cached))
+    fetch(e.request)
+      .then(res => {
+        const copy = res.clone();
+        caches.open(CACHE).then(c => c.put(e.request, copy)).catch(() => {});
+        return res;
+      })
+      .catch(() => caches.match(e.request))
   );
 });
