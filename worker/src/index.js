@@ -8,19 +8,9 @@ const PROVIDERS = {
     url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
     keyEnv: "GEMINI_API_KEY",
     models: {
-      text: [
-        "gemini-2.0-flash",
-        "gemini-2.0-flash-lite",
-        "gemini-1.5-flash"
-      ],
-      audio: [
-        "gemini-2.0-flash",
-        "gemini-1.5-flash"
-      ],
-      vision: [
-        "gemini-2.0-flash",
-        "gemini-1.5-flash"
-      ]
+      text: ["gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash"],
+      audio: ["gemini-2.0-flash", "gemini-1.5-flash"],
+      vision: ["gemini-2.0-flash", "gemini-1.5-flash"]
     }
   },
   groq: {
@@ -28,11 +18,7 @@ const PROVIDERS = {
     url: "https://api.groq.com/openai/v1/chat/completions",
     keyEnv: "GROQ_API_KEY",
     models: {
-      text: [
-        "llama-3.3-70b-versatile",
-        "llama-3.1-8b-instant",
-        "gemma2-9b-it"
-      ],
+      text: ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "gemma2-9b-it"],
       audio: [],
       vision: []
     }
@@ -48,9 +34,7 @@ const PROVIDERS = {
         "mistralai/mistral-7b-instruct:free"
       ],
       audio: [],
-      vision: [
-        "google/gemini-2.0-flash-exp:free"
-      ]
+      vision: ["google/gemini-2.0-flash-exp:free"]
     }
   }
 };
@@ -328,9 +312,39 @@ async function callProvider(env, providerName, modelId, messages, temperature = 
   const apiKey = env[provider.keyEnv];
   if (!apiKey) throw new Error(`Clé manquante pour ${providerName}`);
 
+  // --- CORRECTION GEMINI : fusionner le message system dans le premier message user ---
+  let finalMessages = messages;
+  if (providerName === "gemini") {
+    finalMessages = [];
+    let systemContent = "";
+
+    // Extraire le message system
+    for (const m of messages) {
+      if (m.role === "system") {
+        systemContent = m.content;
+      } else {
+        finalMessages.push(m);
+      }
+    }
+
+    // Si aucun message user, en créer un avec le prompt système
+    if (finalMessages.length === 0) {
+      finalMessages.push({ role: "user", content: systemContent || "Bonjour" });
+    } else if (systemContent) {
+      // Ajouter le prompt système au début du premier message user (qu'il soit texte ou multimédia)
+      const first = finalMessages[0];
+      if (typeof first.content === "string") {
+        first.content = systemContent + "\n\n" + first.content;
+      } else if (Array.isArray(first.content)) {
+        // Pour les messages multimédia, ajouter un bloc texte en tête
+        first.content.unshift({ type: "text", text: systemContent });
+      }
+    }
+  }
+
   const payload = {
     model: modelId,
-    messages,
+    messages: finalMessages,
     temperature,
     max_tokens: maxTokens
   };
