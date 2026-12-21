@@ -1,32 +1,39 @@
 const SettingsUI = {
   tempAvatar: null,
   tempGender: "neutral",
-  
+
   render() {
     const s = App.state.settings;
     const p = App.state.userProfile;
     const avatar = p.avatar || CONFIG.DEFAULT_AVATAR;
     this.tempGender = p.gender || "neutral";
-    
+    const tz = p.timezone || Storage.detectTimezone();
+
     const cityLabels = {
       fr: "Ville (météo / actualités)",
       en: "City (weather / news)",
       es: "Ciudad (clima / noticias)"
     };
     const cityLabel = cityLabels[I18N.lang] || cityLabels.fr;
-    
+
     const genderLabels = {
       fr: { male: "Homme", female: "Femme", neutral: "Neutre" },
       en: { male: "Man", female: "Woman", neutral: "Neutral" },
       es: { male: "Hombre", female: "Mujer", neutral: "Neutro" }
-    } [I18N.lang] || { male: "Homme", female: "Femme", neutral: "Neutre" };
-    
+    }[I18N.lang] || { male: "Homme", female: "Femme", neutral: "Neutre" };
+
     const meta = (typeof VEYRA_META !== "undefined") ? VEYRA_META : {
       version: "1.0.0",
       build: "2026.12",
       copyright: `© ${new Date().getFullYear()} Veyra · Tous droits réservés.`
     };
-    
+
+    const tzNote = {
+      fr: "🌍 Fuseau horaire détecté automatiquement",
+      en: "🌍 Timezone auto-detected",
+      es: "🌍 Zona horaria detectada automáticamente"
+    }[I18N.lang] || "🌍 Fuseau détecté";
+
     this.$("settings-body").innerHTML = `
       <section class="settings-card">
         <h2>${I18N.t("lblLanguage")}</h2>
@@ -83,6 +90,8 @@ const SettingsUI = {
 
         <label class="field-label">${I18N.t("lblBio")}</label>
         <textarea id="st-bio" rows="3" class="field" placeholder="Tes passions, ton caractère...">${p.bio || ""}</textarea>
+
+        <p class="hint" style="text-align:left;margin-top:4px;">${tzNote} : <strong>${tz}</strong></p>
       </section>
 
       <section class="settings-card">
@@ -113,13 +122,13 @@ const SettingsUI = {
         <p class="copyright">${meta.copyright}</p>
       </footer>
     `;
-    
+
     this.bind();
   },
-  
+
   bind() {
     const body = this.$("settings-body");
-    
+
     body.querySelectorAll(".lang-pill[data-lang]").forEach(btn => {
       btn.onclick = () => {
         const lang = btn.dataset.lang;
@@ -131,7 +140,7 @@ const SettingsUI = {
         App.renderCharacterGrid();
       };
     });
-    
+
     body.querySelectorAll(".lang-pill[data-gender]").forEach(btn => {
       btn.onclick = () => {
         this.tempGender = btn.dataset.gender;
@@ -140,7 +149,7 @@ const SettingsUI = {
         });
       };
     });
-    
+
     this.$("st-avatar-file").onchange = e => {
       const file = e.target.files?.[0];
       if (!file) return;
@@ -151,7 +160,7 @@ const SettingsUI = {
       };
       reader.readAsDataURL(file);
     };
-    
+
     this.$("st-avatar-url").onchange = e => {
       const url = e.target.value.trim();
       if (url) {
@@ -159,28 +168,29 @@ const SettingsUI = {
         this.$("st-avatar-prev").src = url;
       }
     };
-    
+
     this.$("st-save").onclick = () => {
       App.state.settings.lang = I18N.lang;
       App.state.settings.proactiveEnabled = this.$("st-proactive").checked;
       App.state.settings.absenceThresholdHours = Number(this.$("st-absence").value) || 3;
-      
+
       App.state.userProfile.name = this.$("st-name").value.trim();
       App.state.userProfile.gender = this.tempGender;
       App.state.userProfile.age = this.$("st-age").value.trim();
       App.state.userProfile.city = this.$("st-city").value.trim();
       App.state.userProfile.bio = this.$("st-bio").value.trim();
+      App.state.userProfile.timezone = Storage.detectTimezone();
       if (this.tempAvatar) App.state.userProfile.avatar = this.tempAvatar;
-      
+
       Storage.save(App.state);
       App.applyTranslations();
       App.renderHomeProfile();
       App.renderCharacterGrid();
-      
+
       API.syncProfile(App.state.userProfile, App.state.settings).catch(() => {});
       alert(I18N.t("savedToast") || "Paramètres enregistrés !");
     };
-    
+
     this.$("st-reset").onclick = () => {
       if (confirm((I18N.t("btnReset") || "Réinitialiser") + " ?")) {
         Storage.clear();
@@ -188,6 +198,6 @@ const SettingsUI = {
       }
     };
   },
-  
+
   $(id) { return document.getElementById(id); }
 };
