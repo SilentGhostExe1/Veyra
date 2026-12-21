@@ -1,49 +1,45 @@
 // ============================================================
-// VEYRA WORKER — Routeur multi-fournisseurs (Gemini / Groq / OpenRouter)
+// VEYRA WORKER — FreeFlix Pro (routeur intelligent non-Gemini first)
 // ============================================================
 
-const PROVIDERS = {
+const FREEFLIX_BASE = "https://freeflix-api-alpha.vercel.app/api/v1";
+const FREEFLIX_CHAT_URL = `${FREEFLIX_BASE}/ai/chat`;
+const FREEFLIX_MODELS_URL = `${FREEFLIX_BASE}/ai/models`;
+
+// Modèles par défaut si l'API /models échoue (non-Gemini en priorité)
+const DEFAULT_FREEFLIX_MODELS = [
+  "groq/llama-3.3-70b",
+  "mistral-small",
+  "codestral",
+  "openrouter/llama-3.3-70b",
+  "openrouter/qwen",
+  "gemini-2.5-flash",
+  "gemini-2.0-flash"
+];
+
+// Cache mémoire pour la liste des modèles FreeFlix
+let FREE_MODELS_CACHE = { list: [], ts: 0 };
+
+const DIRECT_PROVIDERS = {
   gemini: {
-    name: "gemini",
     url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
     keyEnv: "GEMINI_API_KEY",
     models: {
-      text: [
-        "gemini-2.5-flash",
-        "gemini-2.5-pro",
-        "gemini-2.5-flash-lite"
-      ],
-      audio: ["gemini-2.5-flash", "gemini-2.5-pro"],
-      vision: ["gemini-2.5-flash", "gemini-2.5-pro"]
-    }
-  },
-  groq: {
-    name: "groq",
-    url: "https://api.groq.com/openai/v1/chat/completions",
-    keyEnv: "GROQ_API_KEY",
-    models: {
-      text: ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "gemma2-9b-it"],
-      audio: [],
-      vision: []
+      audio: ["gemini-2.5-flash", "gemini-2.0-flash"],
+      vision: ["gemini-2.5-flash", "gemini-2.0-flash"],
+      text: ["gemini-2.5-flash", "gemini-2.0-flash"]
     }
   },
   openrouter: {
-    name: "openrouter",
     url: "https://openrouter.ai/api/v1/chat/completions",
     keyEnv: "OPENROUTER_API_KEY",
     models: {
-      text: [
-        "google/gemini-2.0-flash-exp:free",
-        "meta-llama/llama-3.3-70b-instruct:free",
-        "mistralai/mistral-7b-instruct:free"
-      ],
       audio: [],
-      vision: ["google/gemini-2.0-flash-exp:free"]
+      vision: ["google/gemini-2.0-flash-exp:free"],
+      text: ["meta-llama/llama-3.3-70b-instruct:free"]
     }
   }
 };
-
-const MEMORY_MODEL = { provider: "gemini", model: "gemini-2.5-flash-lite" };
 
 const CHARACTERS_MAP = {
   leo: { name: "Léo", age: 26, persona: "Rebelle tatoué, mécanicien moto, loyal et protecteur.", style: "Direct, brusque, taquin." },
@@ -73,19 +69,36 @@ export default {
           ok: true,
           app: "veyra",
           db: !!env.DB,
+          freeflix: !!env.FREEFLIX_API_KEY,
           gemini: !!env.GEMINI_API_KEY,
-          groq: !!env.GROQ_API_KEY,
           openrouter: !!env.OPENROUTER_API_KEY
         }, cors);
       }
 
-      // --- Endpoint de test pour valider la clé Gemini ---
-      if (url.pathname === "/api/test-gemini") {
+      // Voir les modèles exacts renvoyés par FreeFlix
+      if (url.pathname === "/api/freeflix-models") {
         try {
-          const reply = await callProvider(env, "gemini", "gemini-2.5-flash", [
-            { role: "user", content: "Réponds simplement: OK" }
-          ], 0.1, 10);
-          return json({ ok: true, reply }, cors);
+          const models = await fetchFreeFlixModels(env, true);
+          return json({ ok: true, count: models.length, models }, cors);
+        } catch (e) {
+          return json({ ok: false, error: e.message }, cors, 500);
+        }
+      }
+
+      // Test rapide avec le meilleur modèle texte dispo
+      if (url.pathname === "/api/test-freeflix") {
+        try {
+          const models = await getOrderedFreeFlixModels(env);
+          const errors = [];
+          for (const m of models) {
+            try {
+              const reply = await callFreeFlix(env, m, "Réponds simplement: OK");
+              return json({ ok: true, model: m, reply }, cors);
+            } catch (e) {
+              errors.push(`${m}: ${e.message}`);
+            }
+          }
+          return json({ ok: false, error: errors.join(" | ") }, cors, 500);
         } catch (e) {
           return json({ ok: false, error: e.message }, cors, 500);
         }
@@ -96,6 +109,7 @@ export default {
       if (url.pathname === "/api/profile" && request.method === "POST") return await handleProfile(request, env, cors);
       if (url.pathname === "/api/mark-read" && request.method === "POST") return await handleMarkRead(request, env, cors);
       if (url.pathname === "/api/chat" && request.method === "POST") return await handleChat(request, env, cors, ctx);
+
       return json({ error: "Not found" }, cors, 404);
     } catch (err) {
       return json({ error: err.message || "Server error" }, cors, 500);
@@ -109,6 +123,97 @@ export default {
 
 function json(data, headers, status = 200) {
   return new Response(JSON.stringify(data), { status, headers });
+}
+
+// ================= FREEFLIX : LISTE ET TRI DES MODÈLES =================
+async function fetchFreeFlixModels(env, force = false) {
+  const now = Date.now();
+  if (!force && FREE_MODELS_CACHE.list.length && (now - FREE_MODELS_CACHE.ts) < 10 * 60 * 1000) {
+    return FREE_MODELS_CACHE.list;
+  }
+
+  const apiKey = env.FREEFLIX_API_KEY;
+  if (!apiKey) throw new Error("FREEFLIX_API_KEY manquante");
+
+  const res = await fetch(FREEFLIX_MODELS_URL, {
+    headers: { "Authorization": `Bearer ${apiKey}` }
+  });
+  if (!res.ok) {
+    const txt = await res.text().catch(() => "");
+    throw new Error(`Models HTTP ${res.status} ${txt.slice(0, 150)}`);
+  }
+
+  const data = await res.json();
+  const raw = Array.isArray(data) ? data
+    : Array.isArray(data.models) ? data.models
+    : Array.isArray(data.data) ? data.data
+    : [];
+
+  const list = raw.map(item => {
+    if (typeof item === "string") return item;
+    return item.id || item.model || item.name || "";
+  }).filter(Boolean);
+
+  FREE_MODELS_CACHE = { list, ts: now };
+  return list;
+}
+
+async function getOrderedFreeFlixModels(env) {
+  let list = [];
+  try {
+    list = await fetchFreeFlixModels(env);
+  } catch (e) {
+    list = DEFAULT_FREEFLIX_MODELS;
+  }
+  if (!list.length) list = DEFAULT_FREEFLIX_MODELS;
+
+  // Priorité : Groq > Mistral/Codestral > OpenRouter > autres non-Gemini > Gemini
+  const score = (id) => {
+    const s = id.toLowerCase();
+    if (s.includes("groq")) return 1;
+    if (s.includes("mistral") || s.includes("codestral")) return 2;
+    if (s.includes("openrouter")) return 3;
+    if (s.includes("llama") || s.includes("qwen") || s.includes("deepseek") || s.includes("claude") || s.includes("gpt")) return 4;
+    if (s.includes("gemini") || s.includes("gemma")) return 9;
+    return 5;
+  };
+
+  return [...list].sort((a, b) => score(a) - score(b));
+}
+
+// ================= FREEFLIX CHAT =================
+async function callFreeFlix(env, modelId, prompt) {
+  const apiKey = env.FREEFLIX_API_KEY;
+  if (!apiKey) throw new Error("FREEFLIX_API_KEY manquante");
+
+  const res = await fetch(FREEFLIX_CHAT_URL, {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${apiKey}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      model: modelId,
+      prompt
+    })
+  });
+
+  if (!res.ok) {
+    const txt = await res.text().catch(() => "");
+    throw new Error(`HTTP ${res.status} (${modelId}) ${txt.slice(0, 180)}`);
+  }
+
+  const data = await res.json();
+  const reply =
+    data.reply ||
+    data.response ||
+    data.text ||
+    data.message ||
+    data.choices?.[0]?.message?.content ||
+    data.choices?.[0]?.text;
+
+  if (!reply) throw new Error(`Réponse vide FreeFlix (${modelId})`);
+  return String(reply).trim();
 }
 
 // ================= PROFIL / ÉTAT / SYNC =================
@@ -306,7 +411,6 @@ SOUVENIRS : ${memories.join(" ; ") || "Aucun"}
 Règles :
 - Reste dans le personnage.
 - Ne dis jamais que tu es une IA.
-- Si l'utilisateur envoie un message vocal ou une photo, comprends-le et réponds directement.
 - 2 à 4 phrases, style SMS ou oral naturel, sans markdown.`;
 }
 
@@ -314,18 +418,25 @@ Règles :
 async function extractAndSaveMemory(env, deviceId, characterId, userMsg, aiReply, existingMemories) {
   try {
     const prompt = `Extrait UN seul fait durable sur l'utilisateur. Réponds par une phrase courte en français ou "AUCUN".\nUtilisateur: ${userMsg}\nRéponse: ${aiReply}`;
-    const fact = (await callProvider(env, MEMORY_MODEL.provider, MEMORY_MODEL.model, [{ role: "user", content: prompt }], 0.3, 60)).trim();
+    const models = await getOrderedFreeFlixModels(env);
+    let fact = "";
+    for (const m of models.slice(0, 3)) {
+      try {
+        fact = await callFreeFlix(env, m, prompt);
+        if (fact) break;
+      } catch (e) {}
+    }
+    fact = (fact || "").trim();
     if (!fact || fact.toUpperCase().includes("AUCUN") || fact.length < 4) return;
     if (existingMemories.some(m => m.toLowerCase() === fact.toLowerCase())) return;
     await env.DB.prepare("INSERT INTO memories (device_id, character_id, fact, created_at) VALUES (?, ?, ?, ?)").bind(deviceId, characterId, fact, Date.now()).run();
   } catch (e) {}
 }
 
-// ================= APPEL D'UN FOURNISSEUR =================
-async function callProvider(env, providerName, modelId, messages, temperature = 0.88, maxTokens = 380) {
-  const provider = PROVIDERS[providerName];
+// ================= DIRECT GEMINI / OPENROUTER (MULTIMODAL) =================
+async function callDirectProvider(env, providerName, modelId, messages, temperature = 0.88, maxTokens = 380) {
+  const provider = DIRECT_PROVIDERS[providerName];
   if (!provider) throw new Error(`Fournisseur inconnu: ${providerName}`);
-
   const apiKey = env[provider.keyEnv];
   if (!apiKey) throw new Error(`Clé manquante pour ${providerName}`);
 
@@ -333,48 +444,41 @@ async function callProvider(env, providerName, modelId, messages, temperature = 
   if (providerName === "gemini") {
     finalMessages = [];
     let systemContent = "";
-
     for (const m of messages) {
-      if (m.role === "system") {
-        systemContent = m.content;
-      } else {
-        finalMessages.push(m);
-      }
+      if (m.role === "system") systemContent = m.content;
+      else finalMessages.push(m);
     }
-
     if (finalMessages.length === 0) {
       finalMessages.push({ role: "user", content: systemContent || "Bonjour" });
     } else if (systemContent) {
       const first = finalMessages[0];
-      if (typeof first.content === "string") {
-        first.content = systemContent + "\n\n" + first.content;
-      } else if (Array.isArray(first.content)) {
-        first.content.unshift({ type: "text", text: systemContent });
-      }
+      if (typeof first.content === "string") first.content = systemContent + "\n\n" + first.content;
+      else if (Array.isArray(first.content)) first.content.unshift({ type: "text", text: systemContent });
     }
   }
 
-  const payload = {
-    model: modelId,
-    messages: finalMessages,
-    temperature,
-    max_tokens: maxTokens
+  const headers = {
+    "Authorization": `Bearer ${apiKey}`,
+    "Content-Type": "application/json",
+    "HTTP-Referer": "https://veyra.app",
+    "X-Title": "Veyra"
   };
+  if (providerName === "gemini") headers["x-goog-api-key"] = apiKey;
 
   const res = await fetch(provider.url, {
     method: "POST",
-    headers: {
-      "Authorization": `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-      "HTTP-Referer": "https://veyra.app",
-      "X-Title": "Veyra"
-    },
-    body: JSON.stringify(payload)
+    headers,
+    body: JSON.stringify({
+      model: modelId,
+      messages: finalMessages,
+      temperature,
+      max_tokens: maxTokens
+    })
   });
 
   if (!res.ok) {
     const txt = await res.text().catch(() => "");
-    throw new Error(`HTTP ${res.status} (${modelId}) ${txt.slice(0, 300)}`);
+    throw new Error(`HTTP ${res.status} (${modelId}) ${txt.slice(0, 180)}`);
   }
   const data = await res.json();
   const reply = data.choices?.[0]?.message?.content?.trim();
@@ -385,12 +489,47 @@ async function callProvider(env, providerName, modelId, messages, temperature = 
 // ================= ROUTEUR INTELLIGENT =================
 async function generateWithFallback(env, systemPrompt, history, media = null) {
   const errors = [];
-
   const past = history.slice(0, -1);
   const last = history[history.length - 1];
 
-  const messages = [{ role: "system", content: systemPrompt }];
+  const hasAudio = media && media.type === "audio" && media.data;
+  const hasImage = media && media.type === "image" && media.data?.startsWith("data:image");
 
+  // 1. TEXTE : FreeFlix d'abord (non-Gemini prioritaire, Gemini en dernier)
+  if (!hasAudio && !hasImage) {
+    const historyText = past.map(m => {
+      let txt = m.content;
+      if (typeof txt === "string" && txt.startsWith("{")) {
+        try { txt = JSON.parse(txt).caption || "[Média]"; } catch (e) {}
+      }
+      return `${m.role === "assistant" ? "Compagnon" : "Utilisateur"}: ${txt}`;
+    }).join("\n");
+
+    let lastText = "";
+    if (last) {
+      if (typeof last.content === "string" && last.content.startsWith("{")) {
+        try { lastText = JSON.parse(last.content).caption || "[Média]"; } catch (e) { lastText = "[Média]"; }
+      } else {
+        lastText = last.content || "";
+      }
+    }
+
+    const fullPrompt = `${systemPrompt}\n\nHistorique:\n${historyText}\n\nUtilisateur: ${lastText}\nRéponds directement dans le personnage:`;
+
+    if (env.FREEFLIX_API_KEY) {
+      const models = await getOrderedFreeFlixModels(env);
+      for (const modelId of models) {
+        try {
+          return await callFreeFlix(env, modelId, fullPrompt);
+        } catch (e) {
+          errors.push(`freeflix/${modelId}: ${e.message}`);
+        }
+      }
+    }
+  }
+
+  // 2. MULTIMODAL ou secours direct (Gemini / OpenRouter)
+  const messages = [{ role: "system", content: systemPrompt }];
   past.forEach(m => {
     if (typeof m.content === "string" && m.content.startsWith("{")) {
       try {
@@ -401,9 +540,6 @@ async function generateWithFallback(env, systemPrompt, history, media = null) {
       messages.push(m);
     }
   });
-
-  const hasAudio = media && media.type === "audio" && media.data;
-  const hasImage = media && media.type === "image" && media.data?.startsWith("data:image");
 
   if (hasAudio) {
     const base64 = media.data.includes(",") ? media.data.split(",")[1] : media.data;
@@ -426,30 +562,23 @@ async function generateWithFallback(env, systemPrompt, history, media = null) {
     messages.push(last);
   }
 
-  let providerOrder;
-  if (hasAudio) {
-    providerOrder = ["gemini"];
-  } else if (hasImage) {
-    providerOrder = ["gemini", "openrouter"];
-  } else {
-    providerOrder = ["gemini", "groq", "openrouter"];
-  }
+  const providerOrder = hasAudio
+    ? ["gemini"]
+    : hasImage
+      ? ["gemini", "openrouter"]
+      : ["openrouter", "gemini"];
 
   for (const providerName of providerOrder) {
-    const provider = PROVIDERS[providerName];
+    const provider = DIRECT_PROVIDERS[providerName];
     if (!provider) continue;
-
-    const models = hasAudio
-      ? provider.models.audio
-      : hasImage
-        ? provider.models.vision
-        : provider.models.text;
-
+    const models = hasAudio ? provider.models.audio
+      : hasImage ? provider.models.vision
+      : provider.models.text;
     if (!models || !models.length) continue;
 
     for (const modelId of models) {
       try {
-        return await callProvider(env, providerName, modelId, messages, 0.88, 380);
+        return await callDirectProvider(env, providerName, modelId, messages, 0.88, 380);
       } catch (e) {
         errors.push(`${providerName}/${modelId}: ${e.message}`);
       }
