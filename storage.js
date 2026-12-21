@@ -10,7 +10,15 @@ const Storage = {
     }
     return id;
   },
-  
+
+  detectTimezone() {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    } catch {
+      return "UTC";
+    }
+  },
+
   defaultState() {
     return {
       settings: {
@@ -24,34 +32,35 @@ const Storage = {
         gender: "neutral",
         age: "",
         city: "",
+        timezone: this.detectTimezone(),
         bio: ""
       },
       conversations: {}
     };
   },
-  
+
   load() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return this.defaultState();
       const parsed = JSON.parse(raw);
       const def = this.defaultState();
+      const profile = { ...def.userProfile, ...(parsed.userProfile || {}) };
+      if (!profile.timezone) profile.timezone = this.detectTimezone();
       return {
         settings: { ...def.settings, ...(parsed.settings || {}) },
-        userProfile: { ...def.userProfile, ...(parsed.userProfile || {}) },
+        userProfile: profile,
         conversations: parsed.conversations || {}
       };
     } catch (e) {
       return this.defaultState();
     }
   },
-  
+
   save(state) {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch (e) {}
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
   },
-  
+
   clear() {
     localStorage.removeItem(STORAGE_KEY);
   }
