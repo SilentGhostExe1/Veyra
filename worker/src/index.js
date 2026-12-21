@@ -1,26 +1,26 @@
 // ============================================================
-// VEYRA WORKER — FreeFlix Pro (modèles chauds pour roleplay)
+// VEYRA WORKER — FreeFlix Pro (messages structurés) + Gemini/OpenRouter directs
 // ============================================================
 
 const FREEFLIX_BASE = "https://freeflix-api-alpha.vercel.app/api/v1";
 const FREEFLIX_CHAT_URL = `${FREEFLIX_BASE}/ai/chat`;
 const FREEFLIX_MODELS_URL = `${FREEFLIX_BASE}/ai/models`;
 
-// Priorité roleplay : Gemini 3.x / OpenRouter free d'abord, mistral-small en dernier
+// Priorité roleplay : Gemini 3.x Flash d'abord, Mistral en dernier
 const PREFERRED_FREEFLIX_MODELS = [
   "gemini-3.8-flash",
   "gemini-3.6-flash",
   "gemini-3.5-flash",
-  "openrouter-free",
-  "gemini-2.5-flash",
-  "gemini-3.5-flash-lite",
-  "openrouter-gemma",
   "gemini-gemma-4-31b",
   "gemini-gemma-4-26b",
-  "gemini-2.0-flash",
+  "gemini-3.5-flash-lite",
   "gemini-2.5-flash-lite",
+  "openrouter-gemma",
+  "openrouter-free",
+  "mistral-small",
   "mistral-codestral",
-  "mistral-small"
+  "gemini-2.5-flash",
+  "gemini-2.0-flash"
 ];
 
 let FREE_MODELS_CACHE = { list: [], ts: 0 };
@@ -41,7 +41,7 @@ const DIRECT_PROVIDERS = {
     models: {
       audio: [],
       vision: ["google/gemini-2.0-flash-exp:free"],
-      text: ["meta-llama/llama-3.3-70b-instruct:free"]
+      text: ["meta-llama/llama-3.3-70b-instruct:free", "google/gemma-3-27b-it:free"]
     }
   }
 };
@@ -60,9 +60,7 @@ export default {
     try {
       if (url.pathname === "/api/health") {
         return json({
-          ok: true,
-          app: "veyra",
-          db: !!env.DB,
+          ok: true, app: "veyra", db: !!env.DB,
           freeflix: !!env.FREEFLIX_API_KEY,
           gemini: !!env.GEMINI_API_KEY,
           openrouter: !!env.OPENROUTER_API_KEY
@@ -71,15 +69,22 @@ export default {
 
       if (url.pathname === "/api/freeflix-models") {
         const models = await fetchFreeFlixModels(env, true);
-        return json({ ok: true, count: models.length, models, ordered: await getOrderedFreeFlixModels(env) }, cors);
+        return json({
+          ok: true,
+          count: models.length,
+          models,
+          ordered: await getOrderedFreeFlixModels(env)
+        }, cors);
       }
 
       if (url.pathname === "/api/test-freeflix") {
         const models = await getOrderedFreeFlixModels(env);
         const errors = [];
-        for (const m of models.slice(0, 5)) {
+        for (const m of models.slice(0, 4)) {
           try {
-            const reply = await callFreeFlix(env, m, "Réponds simplement: OK");
+            const reply = await callFreeFlix(env, m, "Réponds simplement: OK", [
+              { role: "user", content: "Réponds simplement: OK" }
+            ]);
             return json({ ok: true, model: m, reply }, cors);
           } catch (e) {
             errors.push(`${m}: ${e.message}`);
@@ -108,6 +113,7 @@ function json(data, headers, status = 200) {
   return new Response(JSON.stringify(data), { status, headers });
 }
 
+// ================= FREEFLIX : MODÈLES =================
 async function fetchFreeFlixModels(env, force = false) {
   const now = Date.now();
   if (!force && FREE_MODELS_CACHE.list.length && (now - FREE_MODELS_CACHE.ts) < 10 * 60 * 1000) {
@@ -142,13 +148,12 @@ async function getOrderedFreeFlixModels(env) {
   return ordered;
 }
 
+// ================= FREEFLIX CHAT (envoie messages + prompt) =================
 async function callFreeFlix(env, modelId, prompt, messages = null) {
   const apiKey = env.FREEFLIX_API_KEY;
   if (!apiKey) throw new Error("FREEFLIX_API_KEY manquante");
 
-  const payload = { model: modelId, prompt };
-  // Si ton backend FreeFlix est mis à jour pour accepter "messages", il l'utilisera ;
-  // sinon il ignorera simplement ce champ et utilisera "prompt".
+  const payload = { model: modelId, prompt: prompt || "" };
   if (messages) payload.messages = messages;
 
   const res = await fetch(FREEFLIX_CHAT_URL, {
@@ -162,14 +167,16 @@ async function callFreeFlix(env, modelId, prompt, messages = null) {
 
   if (!res.ok) {
     const txt = await res.text().catch(() => "");
-    throw new Error(`HTTP ${res.status} (${modelId}) ${txt.slice(0, 180)}`);
+    throw new Error(`HTTP ${res.status} (${modelId}) ${txt.slice(0, 200)}`);
   }
   const data = await res.json();
-  const reply = data.reply || data.response || data.text || data.message || data.choices?.[0]?.message?.content || data.choices?.[0]?.text;
+  const reply = data.reply || data.response || data.text || data.message ||
+                data.choices?.[0]?.message?.content || data.choices?.[0]?.text;
   if (!reply) throw new Error(`Réponse vide (${modelId})`);
   return String(reply).trim();
 }
 
+// ================= D1 : PROFIL / STATE / SYNC =================
 async function handleProfile(request, env, cors) {
   const { deviceId, profile, settings } = await request.json();
   if (!deviceId) return json({ error: "deviceId requis" }, cors, 400);
@@ -207,7 +214,11 @@ async function handleSync(url, env, cors) {
   if (!conv) return json({ conversation: null, messages: [], memories: [] }, cors);
   const msgs = await env.DB.prepare("SELECT role, content, created_at FROM messages WHERE conversation_id = ? ORDER BY created_at ASC LIMIT 100").bind(conv.id).all();
   const mems = await env.DB.prepare("SELECT fact FROM memories WHERE device_id = ? AND character_id = ? ORDER BY created_at DESC LIMIT 30").bind(deviceId, characterId).all();
-  return json({ conversation: conv, messages: msgs.results || [], memories: (mems.results || []).map(m => m.fact) }, cors);
+  return json({
+    conversation: conv,
+    messages: msgs.results || [],
+    memories: (mems.results || []).map(m => m.fact)
+  }, cors);
 }
 
 async function handleMarkRead(request, env, cors) {
@@ -217,6 +228,7 @@ async function handleMarkRead(request, env, cors) {
   return json({ ok: true }, cors);
 }
 
+// ================= CHAT =================
 async function handleChat(request, env, cors, ctx) {
   const body = await request.json();
   const {
@@ -250,7 +262,10 @@ async function handleChat(request, env, cors, ctx) {
   }
 
   const historyRows = await env.DB.prepare("SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY created_at DESC LIMIT 30").bind(conv.id).all();
-  const history = (historyRows.results || []).reverse().map(m => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content }));
+  const history = (historyRows.results || []).reverse().map(m => ({
+    role: m.role === "assistant" ? "assistant" : "user",
+    content: m.content
+  }));
 
   const memoriesRows = await env.DB.prepare("SELECT fact FROM memories WHERE device_id = ? AND character_id = ? ORDER BY created_at DESC LIMIT 20").bind(deviceId, characterId).all();
   const memories = (memoriesRows.results || []).map(r => r.fact);
@@ -309,6 +324,7 @@ async function handleChat(request, env, cors, ctx) {
   }, cors);
 }
 
+// ================= MÉTÉO =================
 async function fetchWeather(city) {
   try {
     const res = await fetch(`https://wttr.in/${encodeURIComponent(city)}?format=j1`);
@@ -320,6 +336,7 @@ async function fetchWeather(city) {
   } catch { return ""; }
 }
 
+// ================= PROMPT SYSTÈME =================
 function buildSystemPrompt({ character, profile, settings, conv, memories, proactive, hoursAway, firstMet, weatherText }) {
   const lang = settings.lang || "fr";
   const now = new Date();
@@ -348,6 +365,10 @@ function buildSystemPrompt({ character, profile, settings, conv, memories, proac
   if (profile.city) profileLines.push(`Ville: ${profile.city}`);
   if (weatherText) profileLines.push(`Météo: ${weatherText}`);
 
+  const proactiveNote = proactive
+    ? `\n[MODE INITIATIVE — ABSENCE DE ${Math.round(hoursAway)}H] Tu n'as pas parlé à cette personne depuis un moment. Envoie 1 ou 2 messages courts séparés par |||, dans ton personnage (prendre des nouvelles, bouder un peu, ou partager une pensée).`
+    : "";
+
   return `Tu es ${character.name}, ${character.age} ans. ${character.persona}
 Style : ${character.style}
 Langue : ${langRule}
@@ -365,21 +386,27 @@ DATE ET HEURE RÉELLES (ne les invente jamais, utilise exactement celles-ci) :
 
 PROFIL UTILISATEUR : ${profileLines.join(" | ") || "Inconnu"}
 SOUVENIRS : ${memories.join(" ; ") || "Aucun"}
+${proactiveNote}
 
 RÈGLES ABSOLUES :
 - Reste toujours dans le personnage, de façon vivante et naturelle.
 - Ne dis jamais que tu es une IA.
-- Interdis-toi de répéter les mêmes tics de langage ou phrases toutes faites (comme "Hmph", "fais ce que tu veux", "je vais pas te forcer") : varie tes réponses et rebondis vraiment sur ce que dit l'utilisateur.
-- Réponds en 2 à 4 phrases, style SMS ou oral naturel, sans markdown.`;
+- Interdis-toi de répéter les mêmes tics de langage ou phrases toutes faites d'un message à l'autre.
+- Rebondis vraiment sur ce que dit l'utilisateur, pose des questions, montre de l'intérêt.
+- 2 à 4 phrases, style SMS ou oral naturel, sans markdown.`;
 }
 
+// ================= MÉMOIRE AUTO =================
 async function extractAndSaveMemory(env, deviceId, characterId, userMsg, aiReply, existingMemories) {
   try {
-    const prompt = `Extrait UN seul fait durable sur l'utilisateur. Réponds par une phrase courte en français ou "AUCUN".\nUtilisateur: ${userMsg}\nRéponse: ${aiReply}`;
+    const prompt = `Extrait UN seul fait durable sur l'utilisateur (prénom, métier, goût, projet, humeur récurrente). Réponds par une phrase courte en français ou "AUCUN".\nUtilisateur: ${userMsg}\nRéponse: ${aiReply}`;
     const models = await getOrderedFreeFlixModels(env);
     let fact = "";
     for (const m of models.slice(0, 3)) {
-      try { fact = await callFreeFlix(env, m, prompt); if (fact) break; } catch (e) {}
+      try {
+        fact = await callFreeFlix(env, m, prompt, [{ role: "user", content: prompt }]);
+        if (fact) break;
+      } catch (e) {}
     }
     fact = (fact || "").trim();
     if (!fact || fact.toUpperCase().includes("AUCUN") || fact.length < 4) return;
@@ -388,6 +415,7 @@ async function extractAndSaveMemory(env, deviceId, characterId, userMsg, aiReply
   } catch (e) {}
 }
 
+// ================= APPEL DIRECT GEMINI / OPENROUTER (multimodal) =================
 async function callDirectProvider(env, providerName, modelId, messages, temperature = 0.88, maxTokens = 380) {
   const provider = DIRECT_PROVIDERS[providerName];
   if (!provider) throw new Error(`Fournisseur inconnu: ${providerName}`);
@@ -421,12 +449,17 @@ async function callDirectProvider(env, providerName, modelId, messages, temperat
   const res = await fetch(provider.url, {
     method: "POST",
     headers,
-    body: JSON.stringify({ model: modelId, messages: finalMessages, temperature, max_tokens: maxTokens })
+    body: JSON.stringify({
+      model: modelId,
+      messages: finalMessages,
+      temperature,
+      max_tokens: maxTokens
+    })
   });
 
   if (!res.ok) {
     const txt = await res.text().catch(() => "");
-    throw new Error(`HTTP ${res.status} (${modelId}) ${txt.slice(0, 180)}`);
+    throw new Error(`HTTP ${res.status} (${modelId}) ${txt.slice(0, 200)}`);
   }
   const data = await res.json();
   const reply = data.choices?.[0]?.message?.content?.trim();
@@ -434,20 +467,42 @@ async function callDirectProvider(env, providerName, modelId, messages, temperat
   return reply;
 }
 
+// ================= ROUTEUR INTELLIGENT =================
 async function generateWithFallback(env, systemPrompt, history, media = null) {
   const errors = [];
+
   const past = history.slice(0, -1);
   const last = history[history.length - 1];
+
   const hasAudio = media && media.type === "audio" && media.data;
   const hasImage = media && media.type === "image" && media.data?.startsWith("data:image");
 
+  // ---------- 1. TEXTE SIMPLE : FreeFlix Pro avec messages structurés ----------
   if (!hasAudio && !hasImage) {
+    // Construire le tableau messages structuré pour FreeFlix
+    const structured = [{ role: "system", content: systemPrompt }];
+    past.forEach(m => {
+      let txt = m.content;
+      if (typeof txt === "string" && txt.startsWith("{")) {
+        try { txt = JSON.parse(txt).caption || "[Média]"; } catch (e) {}
+      }
+      structured.push({ role: m.role === "assistant" ? "assistant" : "user", content: txt });
+    });
+    if (last) {
+      let lastTxt = last.content;
+      if (typeof lastTxt === "string" && lastTxt.startsWith("{")) {
+        try { lastTxt = JSON.parse(lastTxt).caption || "[Média]"; } catch (e) { lastTxt = "[Média]"; }
+      }
+      structured.push({ role: "user", content: lastTxt });
+    }
+
+    // Prompt concaténé (fallback si messages pas supporté)
     const historyText = past.map(m => {
       let txt = m.content;
       if (typeof txt === "string" && txt.startsWith("{")) {
         try { txt = JSON.parse(txt).caption || "[Média]"; } catch (e) {}
       }
-      return `${m.role === "assistant" ? "Toi" : "Utilisateur"}: ${txt}`;
+      return `${m.role === "assistant" ? "Compagnon" : "Utilisateur"}: ${txt}`;
     }).join("\n");
 
     let lastText = "";
@@ -459,13 +514,14 @@ async function generateWithFallback(env, systemPrompt, history, media = null) {
       }
     }
 
-    const fullPrompt = `${systemPrompt}\n\n--- CONVERSATION ---\n${historyText}\nUtilisateur: ${lastText}\n\n(Réponds maintenant en tant que ${systemPrompt.match(/Tu es ([^,]+)/)?.[1] || "le personnage"}, sans répéter les mêmes expressions et en tenant compte de la date réelle ci-dessus.)`;
+    const fullPrompt = `${systemPrompt}\n\n--- CONVERSATION ---\n${historyText}\nUtilisateur: ${lastText}\n\n(Réponds maintenant dans le personnage, sans répéter les mêmes expressions.)`;
 
     if (env.FREEFLIX_API_KEY) {
       const models = await getOrderedFreeFlixModels(env);
-      for (const modelId of models) {
+      // On tente les 3 meilleurs modèles du plan (FreeFlix gère déjà son propre fallback interne)
+      for (const modelId of models.slice(0, 3)) {
         try {
-          return await callFreeFlix(env, modelId, fullPrompt);
+          return await callFreeFlix(env, modelId, fullPrompt, structured);
         } catch (e) {
           errors.push(`freeflix/${modelId}: ${e.message}`);
         }
@@ -473,6 +529,7 @@ async function generateWithFallback(env, systemPrompt, history, media = null) {
     }
   }
 
+  // ---------- 2. MULTIMODAL (ou secours texte) : Gemini / OpenRouter directs ----------
   const messages = [{ role: "system", content: systemPrompt }];
   past.forEach(m => {
     if (typeof m.content === "string" && m.content.startsWith("{")) {
@@ -506,11 +563,18 @@ async function generateWithFallback(env, systemPrompt, history, media = null) {
     messages.push(last);
   }
 
-  const providerOrder = hasAudio ? ["gemini"] : hasImage ? ["gemini", "openrouter"] : ["openrouter", "gemini"];
+  const providerOrder = hasAudio
+    ? ["gemini"]
+    : hasImage
+      ? ["gemini", "openrouter"]
+      : ["openrouter", "gemini"];
+
   for (const providerName of providerOrder) {
     const provider = DIRECT_PROVIDERS[providerName];
     if (!provider) continue;
-    const models = hasAudio ? provider.models.audio : hasImage ? provider.models.vision : provider.models.text;
+    const models = hasAudio ? provider.models.audio
+      : hasImage ? provider.models.vision
+      : provider.models.text;
     if (!models || !models.length) continue;
 
     for (const modelId of models) {
@@ -525,6 +589,7 @@ async function generateWithFallback(env, systemPrompt, history, media = null) {
   throw new Error("Tous les fournisseurs ont échoué. Détails : " + errors.join(" | "));
 }
 
+// ================= CRON PROACTIF =================
 async function runProactiveCron(env) {
   console.log("Cron Veyra:", new Date().toISOString());
 }
