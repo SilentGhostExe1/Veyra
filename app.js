@@ -805,7 +805,7 @@ const App = {
           return;
         }
         const id = "custom_" + Date.now().toString(36);
-        const portrait = this._createAvatar || "images/luna.jpg";
+        const portrait = this._createAvatar || "luna.jpg";
         const newChar = {
           id, name, gender: "female", age: 24,
           badge: style, verified: true, category: "anime",
