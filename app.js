@@ -3,54 +3,26 @@ const App = {
   currentChar: null,
   busy: false,
   pendingMedia: null,
-
-  recorder: {
-    active: false,
-    mediaRecorder: null,
-    stream: null,
-    audioCtx: null,
-    chunks: [],
-    isCall: false
-  },
-
-  call: {
-    active: false,
-    startedAt: 0,
-    timer: null,
-    micEnabled: true,
-    speakerEnabled: true,
-    listening: false,
-    sending: false,
-    ttsSpeaking: false,
-    vadTimer: null
-  },
+  recorder: { active: false, mediaRecorder: null, stream: null, audioCtx: null, chunks: [], isCall: false },
+  call: { active: false, startedAt: 0, timer: null, micEnabled: true, speakerEnabled: true, listening: false, sending: false, ttsSpeaking: false, vadTimer: null },
 
   init() {
     this.state = Storage.load();
     I18N.setLang(this.state.settings.lang);
-
     this.applyTranslations();
     this.renderHomeProfile();
     this.renderCharacterGrid();
     this.bindEvents();
   },
 
-  $(id) {
-    return document.getElementById(id);
-  },
+  $(id) { return document.getElementById(id); },
 
-  async ensureMicPermission() {
+  formatTime(ts) {
     try {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        return true;
-      }
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      stream.getTracks().forEach(t => t.stop());
-      return true;
-    } catch (err) {
-      alert("Micro refusé ou indisponible : " + (err.message || err.name));
-      return false;
-    }
+      const d = new Date(ts || Date.now());
+      const locale = I18N.lang === "en" ? "en-US" : I18N.lang === "es" ? "es-ES" : "fr-FR";
+      return d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+    } catch { return ""; }
   },
 
   switchTab(tab) {
@@ -58,11 +30,9 @@ const App = {
       const el = this.$(`tab-${t}`);
       if (el) el.classList.toggle("active", t === tab);
     });
-
     document.querySelectorAll(".nav-item").forEach(btn => {
       btn.classList.toggle("active", btn.dataset.tab === tab);
     });
-
     if (tab === "chats") this.renderChatsList();
     if (tab === "bonds") this.renderBondsList();
     if (tab === "settings") SettingsUI.render();
@@ -84,11 +54,8 @@ const App = {
     const box = this.$("home-user-avatar");
     if (!box) return;
     const p = this.state.userProfile;
-    if (p.avatar) {
-      box.innerHTML = `<img src="${p.avatar}" alt="">`;
-    } else {
-      box.textContent = (p.name || "V").slice(0, 1).toUpperCase();
-    }
+    if (p.avatar) box.innerHTML = `<img src="${p.avatar}" alt="">`;
+    else box.textContent = (p.name || "V").slice(0, 1).toUpperCase();
   },
 
   renderCharacterGrid() {
@@ -102,6 +69,7 @@ const App = {
       const card = document.createElement("div");
       card.className = "char-card";
       const tag = char.tagline[I18N.lang] || char.tagline.fr;
+      const badge = `${char.badge} ${char.flag ? "" : ""}`;
 
       card.innerHTML = `
         <img src="${char.image}" alt="${char.name}" loading="lazy">
@@ -110,6 +78,7 @@ const App = {
         <div class="char-overlay">
           <div class="char-name">${char.name}</div>
           <div class="char-tag">${tag}</div>
+          <div class="char-location">${char.flag || ""} ${char.city || ""}</div>
         </div>
       `;
       card.onclick = () => this.openChat(char.id);
@@ -122,7 +91,7 @@ const App = {
     if (!box) return;
     const convs = Object.entries(this.state.conversations || {});
     if (!convs.length) {
-      box.innerHTML = `<div class="empty-state">${I18N.t("noChats")}</div>`;
+      box.innerHTML = `<div class="empty-state"><div class="empty-icon">💬</div><div>${I18N.t("noChats")}</div></div>`;
       return;
     }
     box.innerHTML = "";
@@ -136,7 +105,7 @@ const App = {
       card.innerHTML = `
         <img class="list-avatar" src="${char.image}" alt="">
         <div class="list-info">
-          <div class="list-name">${char.name}</div>
+          <div class="list-name">${char.name} <span class="list-flag">${char.flag || ""}</span></div>
           <div class="list-preview">${this.escapeHtml(preview)}</div>
         </div>
         <div class="list-meta">${conv.closeness || 0}%</div>
@@ -151,7 +120,7 @@ const App = {
     if (!box) return;
     const convs = Object.entries(this.state.conversations || {});
     if (!convs.length) {
-      box.innerHTML = `<div class="empty-state">${I18N.t("noBonds")}</div>`;
+      box.innerHTML = `<div class="empty-state"><div class="empty-icon">💞</div><div>${I18N.t("noBonds")}</div></div>`;
       return;
     }
     box.innerHTML = "";
@@ -165,7 +134,7 @@ const App = {
       card.innerHTML = `
         <img class="list-avatar" src="${char.image}" alt="">
         <div class="list-info">
-          <div class="list-name">${char.name}</div>
+          <div class="list-name">${char.name} <span class="list-flag">${char.flag || ""}</span></div>
           <div class="list-preview">${phaseLabel} · ${status}</div>
         </div>
         <div class="list-meta">${conv.closeness || 0}/100</div>
@@ -203,13 +172,8 @@ const App = {
       const opening = this.currentChar.opening[I18N.lang] || this.currentChar.opening.fr;
       this.state.conversations[charId] = {
         messages: [{ role: "assistant", content: opening, t: Date.now() }],
-        phase: "meeting",
-        closeness: 5,
-        mood: 55,
-        tension: 0,
-        justReconciled: false,
-        lastActive: Date.now(),
-        unread: 0
+        phase: "meeting", closeness: 5, mood: 55, tension: 0,
+        justReconciled: false, lastActive: Date.now(), unread: 0
       };
       Storage.save(this.state);
     }
@@ -222,6 +186,10 @@ const App = {
 
     this.$("chat-avatar").src = this.currentChar.image;
     this.$("chat-name").textContent = this.currentChar.name;
+    const flag = this.currentChar.flag || "🌍";
+    const city = this.currentChar.city || "";
+    const loc = city ? `${flag} ${city}` : flag;
+    this.$("chat-status").textContent = `${loc} · en ligne`;
     this.$("screen-chat").classList.add("active");
 
     this.clearPendingMedia();
@@ -244,16 +212,13 @@ const App = {
       const localMsgs = conv.messages || [];
       const seen = new Set(localMsgs.map(m => `${m.role}|${m.content}|${Math.floor((m.t || 0) / 5000)}`));
       let added = false;
-
       synced.messages.forEach(m => {
         const key = `${m.role}|${m.content}|${Math.floor((m.created_at || 0) / 5000)}`;
         if (!seen.has(key)) {
           localMsgs.push({ role: m.role, content: m.content, t: m.created_at || Date.now() });
-          seen.add(key);
-          added = true;
+          seen.add(key); added = true;
         }
       });
-
       if (synced.conversation) {
         conv.phase = synced.conversation.phase || conv.phase;
         conv.closeness = synced.conversation.closeness ?? conv.closeness;
@@ -261,7 +226,6 @@ const App = {
         if (typeof synced.conversation.tension === "number") conv.tension = synced.conversation.tension;
         if (synced.conversation.last_active) conv.lastActive = Math.max(conv.lastActive || 0, synced.conversation.last_active);
       }
-
       if (added) {
         conv.messages = localMsgs;
         Storage.save(this.state);
@@ -276,11 +240,11 @@ const App = {
     if (!box) return;
     box.innerHTML = "";
     const conv = this.state.conversations[this.currentChar.id];
-    (conv.messages || []).forEach(m => this.appendMessageRow(m.role, m.content));
+    (conv.messages || []).forEach(m => this.appendMessageRow(m.role, m.content, m.t));
     this.scrollToBottom();
   },
 
-  appendMessageRow(role, rawContent) {
+  appendMessageRow(role, rawContent, ts) {
     const box = this.$("messages");
     const row = document.createElement("div");
     row.className = `msg-row ${role === "user" ? "user" : "ai"}`;
@@ -339,6 +303,11 @@ const App = {
       }
     }
 
+    const time = document.createElement("span");
+    time.className = "msg-time";
+    time.textContent = this.formatTime(ts);
+    bubble.appendChild(time);
+
     row.appendChild(avatarImg);
     row.appendChild(bubble);
     box.appendChild(row);
@@ -391,9 +360,7 @@ const App = {
     const conv = this.state.conversations[this.currentChar.id];
     const char = this.currentChar;
     const emo = this.detectUserEmotion(userText || "");
-
     conv.justReconciled = false;
-
     if (emo.aggressive) {
       conv.tension = Math.min(100, (conv.tension || 0) + 35 + Math.round((char.temper || 0.5) * 15));
       conv.mood = Math.max(10, (conv.mood || 55) - 15);
@@ -402,7 +369,6 @@ const App = {
       conv.tension = Math.min(100, (conv.tension || 0) + 10);
       conv.mood = Math.max(15, (conv.mood || 55) - 5);
     }
-
     if (emo.apology || emo.love) {
       const wasTense = (conv.tension || 0) >= 30;
       conv.tension = Math.max(0, (conv.tension || 0) - (emo.apology ? 30 : 20));
@@ -410,28 +376,23 @@ const App = {
       conv.closeness = Math.min(100, (conv.closeness || 5) + 3);
       if (wasTense && conv.tension < 25) conv.justReconciled = true;
     }
-
     const roll = Math.random();
     if (roll < 0.07 && (conv.tension || 0) < 60) {
       conv.tension = Math.min(100, (conv.tension || 0) + 14);
     }
-
     this.updateRelationshipUI();
   },
 
   async checkOfflineProactive() {
     if (!this.state.settings.proactiveEnabled) return;
     if (this.busy || !this.currentChar) return;
-
     const conv = this.state.conversations[this.currentChar.id];
     const hours = (Date.now() - (conv.lastActive || Date.now())) / 3600000;
     const threshold = Number(this.state.settings.absenceThresholdHours) || 3;
-
     if (hours >= threshold && (conv.messages?.length || 0) >= 2) {
       this.busy = true;
       this.$("btn-send").disabled = true;
       const typing = this.showTyping();
-
       try {
         const res = await API.chat({
           characterId: this.currentChar.id,
@@ -456,11 +417,8 @@ const App = {
   getRelationshipPayload() {
     const conv = this.state.conversations[this.currentChar.id];
     return {
-      phase: conv.phase,
-      closeness: conv.closeness,
-      mood: conv.mood,
-      tension: conv.tension || 0,
-      justReconciled: !!conv.justReconciled
+      phase: conv.phase, closeness: conv.closeness, mood: conv.mood,
+      tension: conv.tension || 0, justReconciled: !!conv.justReconciled
     };
   },
 
@@ -478,7 +436,6 @@ const App = {
     if (!file) return;
     const isImage = file.type.startsWith("image/");
     const isVideo = file.type.startsWith("video/");
-
     if (isImage) {
       const dataUrl = await this.compressImageFile(file, 512, 0.72);
       this.pendingMedia = { type: "image", data: dataUrl };
@@ -486,7 +443,6 @@ const App = {
       const thumb = await this.extractVideoThumbnail(file);
       this.pendingMedia = { type: "video", thumbnail: thumb || "", filename: file.name };
     }
-
     const bar = this.$("media-preview-bar");
     const content = this.$("media-preview-content");
     bar.style.display = "flex";
@@ -534,14 +490,10 @@ const App = {
   extractVideoThumbnail(file) {
     return new Promise(resolve => {
       const video = document.createElement("video");
-      video.preload = "metadata";
-      video.muted = true;
-      video.playsInline = true;
+      video.preload = "metadata"; video.muted = true; video.playsInline = true;
       const url = URL.createObjectURL(file);
       video.src = url;
-      video.onloadeddata = () => {
-        video.currentTime = Math.min(0.5, video.duration / 3 || 0.1);
-      };
+      video.onloadeddata = () => { video.currentTime = Math.min(0.5, video.duration / 3 || 0.1); };
       video.onseeked = () => {
         const canvas = document.createElement("canvas");
         const scale = Math.min(1, 512 / Math.max(video.videoWidth, video.videoHeight, 1));
@@ -552,39 +504,25 @@ const App = {
         URL.revokeObjectURL(url);
         resolve(dataUrl);
       };
-      video.onerror = () => {
-        URL.revokeObjectURL(url);
-        resolve("");
-      };
+      video.onerror = () => { URL.revokeObjectURL(url); resolve(""); };
     });
   },
 
-  // ================= CONVERSION AUDIO -> WAV 16kHz =================
   async blobToWavBase64(blob) {
     const arrayBuffer = await blob.arrayBuffer();
     const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     const decoded = await audioCtx.decodeAudioData(arrayBuffer);
     audioCtx.close();
-
     const targetSampleRate = 16000;
     const numChannels = 1;
     const sampleRateRatio = decoded.sampleRate / targetSampleRate;
     const newLength = Math.round(decoded.length / sampleRateRatio);
     const pcm = new Float32Array(newLength);
-
     const input = decoded.getChannelData(0);
-    for (let i = 0; i < newLength; i++) {
-      const idx = Math.floor(i * sampleRateRatio);
-      pcm[i] = input[idx] || 0;
-    }
-
+    for (let i = 0; i < newLength; i++) pcm[i] = input[Math.floor(i * sampleRateRatio)] || 0;
     const buffer = new ArrayBuffer(44 + pcm.length * 2);
     const view = new DataView(buffer);
-
-    const writeStr = (offset, str) => {
-      for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
-    };
-
+    const writeStr = (offset, str) => { for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i)); };
     writeStr(0, "RIFF");
     view.setUint32(4, 36 + pcm.length * 2, true);
     writeStr(8, "WAVE");
@@ -598,19 +536,15 @@ const App = {
     view.setUint16(34, 16, true);
     writeStr(36, "data");
     view.setUint32(40, pcm.length * 2, true);
-
     let offset = 44;
     for (let i = 0; i < pcm.length; i++, offset += 2) {
       const s = Math.max(-1, Math.min(1, pcm[i]));
       view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
     }
-
     const bytes = new Uint8Array(buffer);
     let binary = "";
     const chunkSize = 8192;
-    for (let i = 0; i < bytes.length; i += chunkSize) {
-      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
-    }
+    for (let i = 0; i < bytes.length; i += chunkSize) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
     return "data:audio/wav;base64," + btoa(binary);
   },
 
@@ -620,47 +554,32 @@ const App = {
     const text = overrideText !== null ? overrideText.trim() : input.value.trim();
     const media = overrideMedia || this.pendingMedia;
     if (!text && !media) return;
-
     if (overrideText === null && !overrideMedia) {
       input.value = "";
       input.style.height = "auto";
     }
     this.clearPendingMedia();
-
     this.applyRelationshipDynamics(text);
-
     if (media) {
-      const payload = {
-        type: media.type,
-        data: media.type === "image" ? media.data : null,
-        thumbnail: media.thumbnail || null,
-        caption: text || ""
-      };
+      const payload = { type: media.type, data: media.type === "image" ? media.data : null, thumbnail: media.thumbnail || null, caption: text || "" };
       this.pushLocalMessage("user", JSON.stringify(payload));
     } else {
       this.pushLocalMessage("user", text);
     }
-
     this.busy = true;
     this.$("btn-send").disabled = true;
     const typing = this.call.active ? null : this.showTyping();
-
     try {
       const res = await API.chat({
         characterId: this.currentChar.id,
         character: this.currentChar,
         userMessage: text,
-        media: media ? {
-          type: media.type,
-          data: media.type === "image" || media.type === "audio" ? media.data : media.thumbnail,
-          caption: text
-        } : null,
+        media: media ? { type: media.type, data: media.type === "image" || media.type === "audio" ? media.data : media.thumbnail, caption: text } : null,
         profile: this.state.userProfile,
         settings: this.state.settings,
         relationship: this.getRelationshipPayload(),
         proactive: false
       });
-
       if (typing) typing.remove();
       this.applyServerReplies(res);
     } catch (err) {
@@ -676,25 +595,20 @@ const App = {
   applyServerReplies(res) {
     const conv = this.state.conversations[this.currentChar.id];
     (res.replies || []).forEach(r => this.pushLocalMessage("assistant", r));
-
     if (res.state) {
       if (res.state.phase) conv.phase = res.state.phase;
       if (typeof res.state.closeness === "number") conv.closeness = res.state.closeness;
       if (typeof res.state.mood === "number") conv.mood = res.state.mood;
       if (typeof res.state.tension === "number") conv.tension = res.state.tension;
     }
-
     conv.lastActive = Date.now();
     this.updateRelationshipUI();
     Storage.save(this.state);
-
     if (this.call.active && this.call.speakerEnabled && res.replies?.length) {
       const lastReply = res.replies[res.replies.length - 1];
       this.$("call-transcript").textContent = `${this.currentChar.name} : ${lastReply}`;
       this.speakText(lastReply, this.currentChar, () => {
-        if (this.call.active && this.call.micEnabled) {
-          this.startCallVAD();
-        }
+        if (this.call.active && this.call.micEnabled) this.startCallVAD();
       });
     } else if (this.call.active && this.call.micEnabled) {
       this.startCallVAD();
@@ -703,9 +617,10 @@ const App = {
 
   pushLocalMessage(role, text) {
     const conv = this.state.conversations[this.currentChar.id];
-    conv.messages.push({ role, content: text, t: Date.now() });
-    conv.lastActive = Date.now();
-    this.appendMessageRow(role, text);
+    const ts = Date.now();
+    conv.messages.push({ role, content: text, t: ts });
+    conv.lastActive = ts;
+    this.appendMessageRow(role, text, ts);
     this.scrollToBottom();
     Storage.save(this.state);
   },
@@ -730,10 +645,7 @@ const App = {
   },
 
   speakText(text, character, onDone = null) {
-    if (!("speechSynthesis" in window) || !text) {
-      if (onDone) onDone();
-      return;
-    }
+    if (!("speechSynthesis" in window) || !text) { if (onDone) onDone(); return; }
     try {
       window.speechSynthesis.cancel();
       const clean = text.replace(/[*_`~]/g, "");
@@ -742,14 +654,11 @@ const App = {
       utter.lang = langMap[I18N.lang] || "fr-FR";
       utter.pitch = character?.voice?.pitch ?? 1;
       utter.rate = character?.voice?.rate ?? 1;
-
       if (this.call.active) this.call.ttsSpeaking = true;
-
       const finish = () => {
         if (this.call.active) this.call.ttsSpeaking = false;
         if (onDone) onDone();
       };
-
       utter.onend = finish;
       utter.onerror = finish;
       window.speechSynthesis.speak(utter);
@@ -759,13 +668,22 @@ const App = {
     }
   },
 
-  // ================= APPEL VOCAL (MediaRecorder + VAD) =================
+  async ensureMicPermission() {
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return true;
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach(t => t.stop());
+      return true;
+    } catch (err) {
+      alert("Micro refusé : " + (err.message || err.name));
+      return false;
+    }
+  },
+
   async startVoiceCall() {
     if (!this.currentChar) return;
-
     const ok = await this.ensureMicPermission();
     if (!ok) return;
-
     this.call.active = true;
     this.call.startedAt = Date.now();
     this.call.micEnabled = true;
@@ -773,13 +691,11 @@ const App = {
     this.call.listening = false;
     this.call.sending = false;
     this.call.ttsSpeaking = false;
-
     this.$("call-avatar").src = this.currentChar.image;
     this.$("call-name").textContent = this.currentChar.name;
     this.$("call-status").textContent = "Connexion...";
     this.$("call-transcript").textContent = "";
     this.$("call-overlay").classList.add("active");
-
     if (this.call.timer) clearInterval(this.call.timer);
     this.call.timer = setInterval(() => {
       const s = Math.floor((Date.now() - this.call.startedAt) / 1000);
@@ -787,22 +703,14 @@ const App = {
       const ss = String(s % 60).padStart(2, "0");
       this.$("call-timer").textContent = `${mm}:${ss}`;
     }, 1000);
-
-    const welcome = I18N.lang === "en"
-      ? "Hey, I'm here."
-      : I18N.lang === "es"
-      ? "Hola, estoy aquí."
-      : "Allô ? Je t'écoute.";
-
+    const welcome = I18N.lang === "en" ? "Hey, I'm here." : I18N.lang === "es" ? "Hola, estoy aquí." : "Allô ? Je t'écoute.";
     this.$("call-transcript").textContent = welcome;
-
     this.speakText(welcome, this.currentChar, () => {
       if (this.call.active && this.call.micEnabled) {
         this.$("call-status").textContent = "🎙️ Parle, je t'écoute...";
         this.startCallVAD();
       }
     });
-
     setTimeout(() => {
       if (this.call.active && this.call.micEnabled && !this.call.listening && !this.call.ttsSpeaking) {
         this.$("call-status").textContent = "🎙️ Parle, je t'écoute...";
@@ -814,7 +722,6 @@ const App = {
   async startCallVAD() {
     if (!this.call.active || !this.call.micEnabled || this.call.sending || this.busy) return;
     this.stopCallVAD();
-
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -822,49 +729,33 @@ const App = {
       const analyser = audioCtx.createAnalyser();
       analyser.fftSize = 512;
       source.connect(analyser);
-
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
-
       let mediaRecorder = null;
       let chunks = [];
       let speaking = false;
       let silenceStart = 0;
       let speechStart = 0;
-
       mediaRecorder = new MediaRecorder(stream);
-      mediaRecorder.ondataavailable = e => {
-        if (e.data && e.data.size > 0) chunks.push(e.data);
-      };
-
+      mediaRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
       mediaRecorder.onstop = async () => {
         this.stopCallVAD();
         if (!this.call.active || !this.call.micEnabled) return;
         const blob = new Blob(chunks, { type: mediaRecorder.mimeType || "audio/webm" });
-        if (blob.size < 1500) {
-          this.startCallVAD();
-          return;
-        }
-
+        if (blob.size < 1500) { this.startCallVAD(); return; }
         this.call.sending = true;
         this.$("call-status").textContent = `${this.currentChar.name} réfléchit...`;
-
         try {
           const wavData = await this.blobToWavBase64(blob);
           await this.sendMessage("", { type: "audio", data: wavData });
         } catch (err) {
-          console.error("Audio error:", err);
           this.call.sending = false;
           this.$("call-status").textContent = "Erreur audio.";
           this.startCallVAD();
         }
       };
-
       this.call.listening = true;
       this.call.vadTimer = setInterval(() => {
-        if (!this.call.active || !this.call.micEnabled || this.call.ttsSpeaking || this.call.sending) {
-          return;
-        }
-
+        if (!this.call.active || !this.call.micEnabled || this.call.ttsSpeaking || this.call.sending) return;
         analyser.getByteTimeDomainData(dataArray);
         let sum = 0;
         for (let i = 0; i < dataArray.length; i++) {
@@ -873,7 +764,6 @@ const App = {
         }
         const rms = Math.sqrt(sum / dataArray.length);
         const now = Date.now();
-
         if (rms > 0.035) {
           if (!speaking) {
             speaking = true;
@@ -888,46 +778,30 @@ const App = {
             if (!silenceStart) silenceStart = now;
             const silDuration = now - silenceStart;
             const totalDuration = now - speechStart;
-
             if (silDuration > 1300 || totalDuration > 12000) {
               speaking = false;
-              try {
-                if (mediaRecorder.state !== "inactive") mediaRecorder.stop();
-              } catch (e) {}
+              try { if (mediaRecorder.state !== "inactive") mediaRecorder.stop(); } catch (e) {}
             }
           }
         }
       }, 120);
-
       this.recorder.stream = stream;
       this.recorder.audioCtx = audioCtx;
       this.recorder.mediaRecorder = mediaRecorder;
     } catch (err) {
-      console.error("VAD error:", err);
       this.$("call-status").textContent = "Erreur micro : " + (err.message || err.name);
     }
   },
 
   stopCallVAD() {
     this.call.listening = false;
-    if (this.call.vadTimer) {
-      clearInterval(this.call.vadTimer);
-      this.call.vadTimer = null;
-    }
+    if (this.call.vadTimer) { clearInterval(this.call.vadTimer); this.call.vadTimer = null; }
     if (this.recorder.mediaRecorder) {
-      try {
-        if (this.recorder.mediaRecorder.state !== "inactive") this.recorder.mediaRecorder.stop();
-      } catch (e) {}
+      try { if (this.recorder.mediaRecorder.state !== "inactive") this.recorder.mediaRecorder.stop(); } catch (e) {}
       this.recorder.mediaRecorder = null;
     }
-    if (this.recorder.stream) {
-      this.recorder.stream.getTracks().forEach(t => t.stop());
-      this.recorder.stream = null;
-    }
-    if (this.recorder.audioCtx) {
-      try { this.recorder.audioCtx.close(); } catch (e) {}
-      this.recorder.audioCtx = null;
-    }
+    if (this.recorder.stream) { this.recorder.stream.getTracks().forEach(t => t.stop()); this.recorder.stream = null; }
+    if (this.recorder.audioCtx) { try { this.recorder.audioCtx.close(); } catch (e) {} this.recorder.audioCtx = null; }
   },
 
   endVoiceCall() {
@@ -935,54 +809,35 @@ const App = {
     this.call.micEnabled = false;
     this.call.sending = false;
     this.call.ttsSpeaking = false;
-
-    if (this.call.timer) {
-      clearInterval(this.call.timer);
-      this.call.timer = null;
-    }
+    if (this.call.timer) { clearInterval(this.call.timer); this.call.timer = null; }
     this.stopCallVAD();
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     this.$("call-overlay").classList.remove("active");
   },
 
-  // ================= MESSAGE VOCAL (BOUTON 🎤) =================
   async startVoiceNote() {
-    if (this.recorder.active) {
-      this.stopVoiceNote();
-      return;
-    }
-
+    if (this.recorder.active) { this.stopVoiceNote(); return; }
     const ok = await this.ensureMicPermission();
     if (!ok) return;
-
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const mediaRecorder = new MediaRecorder(stream);
       const chunks = [];
-
-      mediaRecorder.ondataavailable = e => {
-        if (e.data && e.data.size > 0) chunks.push(e.data);
-      };
-
+      mediaRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
       mediaRecorder.onstop = async () => {
         stream.getTracks().forEach(t => t.stop());
         this.recorder.active = false;
         this.$("btn-mic").classList.remove("active");
-
         const blob = new Blob(chunks, { type: mediaRecorder.mimeType || "audio/webm" });
         if (blob.size < 1200) return;
-
         this.$("btn-mic").disabled = true;
         try {
           const wavData = await this.blobToWavBase64(blob);
           await this.sendMessage("", { type: "audio", data: wavData });
-        } catch (e) {
-          console.error("Voice note error:", e);
-        } finally {
+        } catch (e) {} finally {
           this.$("btn-mic").disabled = false;
         }
       };
-
       this.recorder.active = true;
       this.recorder.stream = stream;
       this.recorder.mediaRecorder = mediaRecorder;
@@ -1003,52 +858,39 @@ const App = {
     document.querySelectorAll(".nav-item").forEach(btn => {
       btn.onclick = () => this.switchTab(btn.dataset.tab);
     });
-
     this.$("btn-back").onclick = () => {
       this.$("screen-chat").classList.remove("active");
       if (this.call.active) this.endVoiceCall();
       this.currentChar = null;
       this.renderCharacterGrid();
     };
-
     this.$("btn-send").onclick = () => this.sendMessage();
-
     this.$("input").addEventListener("input", e => {
       e.target.style.height = "auto";
       e.target.style.height = Math.min(e.target.scrollHeight, 110) + "px";
     });
-
     this.$("input").addEventListener("keydown", e => {
-      if (e.key === "Enter" && !e.shiftKey) {
-        e.preventDefault();
-        this.sendMessage();
-      }
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); this.sendMessage(); }
     });
-
     this.$("btn-media").onclick = () => this.$("media-input").click();
     this.$("media-input").onchange = e => {
       const file = e.target.files?.[0];
       if (file) this.handleMediaFile(file);
     };
     this.$("btn-remove-media").onclick = () => this.clearPendingMedia();
-
     this.$("btn-mic").onclick = () => this.startVoiceNote();
-
     this.$("btn-call").onclick = () => this.startVoiceCall();
     this.$("btn-video-pro").onclick = () => alert("📹 L'appel vidéo est réservé à la version Pro de Veyra.");
     this.$("call-end").onclick = () => this.endVoiceCall();
-
     this.$("call-mic-toggle").onclick = () => {
       this.call.micEnabled = !this.call.micEnabled;
       this.$("call-mic-toggle").classList.toggle("active", this.call.micEnabled);
-      if (!this.call.micEnabled) {
-        this.stopCallVAD();
-      } else if (this.call.active && !this.call.ttsSpeaking) {
+      if (!this.call.micEnabled) this.stopCallVAD();
+      else if (this.call.active && !this.call.ttsSpeaking) {
         this.$("call-status").textContent = "🎙️ Parle, je t'écoute...";
         this.startCallVAD();
       }
     };
-
     this.$("call-speaker-toggle").onclick = () => {
       this.call.speakerEnabled = !this.call.speakerEnabled;
       this.$("call-speaker-toggle").classList.toggle("active", this.call.speakerEnabled);
