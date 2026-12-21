@@ -1,24 +1,24 @@
 // ============================================================
-// VEYRA WORKER — FreeFlix Pro (messages structurés) + Gemini/OpenRouter directs
+// VEYRA WORKER — FreeFlix Pro (messages structurés + fallback rapide)
 // ============================================================
 
 const FREEFLIX_BASE = "https://freeflix-api-alpha.vercel.app/api/v1";
 const FREEFLIX_CHAT_URL = `${FREEFLIX_BASE}/ai/chat`;
 const FREEFLIX_MODELS_URL = `${FREEFLIX_BASE}/ai/models`;
 
-// Priorité roleplay : Gemini 3.x Flash d'abord, Mistral en dernier
+// Priorité : Gemini 3.8 Flash d'abord, puis OpenRouter/Mistral (rapides et fiables), puis le reste
 const PREFERRED_FREEFLIX_MODELS = [
   "gemini-3.8-flash",
+  "openrouter-gemma",
+  "openrouter-free",
+  "mistral-small",
+  "mistral-codestral",
   "gemini-3.6-flash",
   "gemini-3.5-flash",
   "gemini-gemma-4-31b",
   "gemini-gemma-4-26b",
   "gemini-3.5-flash-lite",
   "gemini-2.5-flash-lite",
-  "openrouter-gemma",
-  "openrouter-free",
-  "mistral-small",
-  "mistral-codestral",
   "gemini-2.5-flash",
   "gemini-2.0-flash"
 ];
@@ -80,7 +80,7 @@ export default {
       if (url.pathname === "/api/test-freeflix") {
         const models = await getOrderedFreeFlixModels(env);
         const errors = [];
-        for (const m of models.slice(0, 4)) {
+        for (const m of models.slice(0, 3)) {
           try {
             const reply = await callFreeFlix(env, m, "Réponds simplement: OK", [
               { role: "user", content: "Réponds simplement: OK" }
@@ -148,7 +148,7 @@ async function getOrderedFreeFlixModels(env) {
   return ordered;
 }
 
-// ================= FREEFLIX CHAT (envoie messages + prompt) =================
+// ================= FREEFLIX CHAT (timeout strict 12s) =================
 async function callFreeFlix(env, modelId, prompt, messages = null) {
   const apiKey = env.FREEFLIX_API_KEY;
   if (!apiKey) throw new Error("FREEFLIX_API_KEY manquante");
@@ -156,14 +156,26 @@ async function callFreeFlix(env, modelId, prompt, messages = null) {
   const payload = { model: modelId, prompt: prompt || "" };
   if (messages) payload.messages = messages;
 
-  const res = await fetch(FREEFLIX_CHAT_URL, {
-    method: "POST",
-    headers: {
-      "Authorization": `Bearer ${apiKey}`,
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify(payload)
-  });
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 12000);
+
+  let res;
+  try {
+    res = await fetch(FREEFLIX_CHAT_URL, {
+      method: "POST",
+      signal: ctrl.signal,
+      headers: {
+        "Authorization": `Bearer ${apiKey}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(payload)
+    });
+  } catch (err) {
+    if (err.name === "AbortError") throw new Error(`Timeout 12s (${modelId})`);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 
   if (!res.ok) {
     const txt = await res.text().catch(() => "");
@@ -176,7 +188,7 @@ async function callFreeFlix(env, modelId, prompt, messages = null) {
   return String(reply).trim();
 }
 
-// ================= D1 : PROFIL / STATE / SYNC =================
+// ================= D1 =================
 async function handleProfile(request, env, cors) {
   const { deviceId, profile, settings } = await request.json();
   if (!deviceId) return json({ error: "deviceId requis" }, cors, 400);
@@ -324,7 +336,6 @@ async function handleChat(request, env, cors, ctx) {
   }, cors);
 }
 
-// ================= MÉTÉO =================
 async function fetchWeather(city) {
   try {
     const res = await fetch(`https://wttr.in/${encodeURIComponent(city)}?format=j1`);
@@ -336,7 +347,6 @@ async function fetchWeather(city) {
   } catch { return ""; }
 }
 
-// ================= PROMPT SYSTÈME =================
 function buildSystemPrompt({ character, profile, settings, conv, memories, proactive, hoursAway, firstMet, weatherText }) {
   const lang = settings.lang || "fr";
   const now = new Date();
@@ -366,7 +376,7 @@ function buildSystemPrompt({ character, profile, settings, conv, memories, proac
   if (weatherText) profileLines.push(`Météo: ${weatherText}`);
 
   const proactiveNote = proactive
-    ? `\n[MODE INITIATIVE — ABSENCE DE ${Math.round(hoursAway)}H] Tu n'as pas parlé à cette personne depuis un moment. Envoie 1 ou 2 messages courts séparés par |||, dans ton personnage (prendre des nouvelles, bouder un peu, ou partager une pensée).`
+    ? `\n[MODE INITIATIVE — ABSENCE DE ${Math.round(hoursAway)}H] Tu n'as pas parlé à cette personne depuis un moment. Envoie 1 ou 2 messages courts séparés par |||, dans ton personnage.`
     : "";
 
   return `Tu es ${character.name}, ${character.age} ans. ${character.persona}
@@ -399,10 +409,10 @@ RÈGLES ABSOLUES :
 // ================= MÉMOIRE AUTO =================
 async function extractAndSaveMemory(env, deviceId, characterId, userMsg, aiReply, existingMemories) {
   try {
-    const prompt = `Extrait UN seul fait durable sur l'utilisateur (prénom, métier, goût, projet, humeur récurrente). Réponds par une phrase courte en français ou "AUCUN".\nUtilisateur: ${userMsg}\nRéponse: ${aiReply}`;
+    const prompt = `Extrait UN seul fait durable sur l'utilisateur. Réponds par une phrase courte en français ou "AUCUN".\nUtilisateur: ${userMsg}\nRéponse: ${aiReply}`;
     const models = await getOrderedFreeFlixModels(env);
     let fact = "";
-    for (const m of models.slice(0, 3)) {
+    for (const m of models.slice(0, 2)) {
       try {
         fact = await callFreeFlix(env, m, prompt, [{ role: "user", content: prompt }]);
         if (fact) break;
@@ -415,7 +425,7 @@ async function extractAndSaveMemory(env, deviceId, characterId, userMsg, aiReply
   } catch (e) {}
 }
 
-// ================= APPEL DIRECT GEMINI / OPENROUTER (multimodal) =================
+// ================= DIRECT PROVIDERS (multimodal + secours) =================
 async function callDirectProvider(env, providerName, modelId, messages, temperature = 0.88, maxTokens = 380) {
   const provider = DIRECT_PROVIDERS[providerName];
   if (!provider) throw new Error(`Fournisseur inconnu: ${providerName}`);
@@ -446,16 +456,25 @@ async function callDirectProvider(env, providerName, modelId, messages, temperat
   };
   if (providerName === "gemini") headers["x-goog-api-key"] = apiKey;
 
-  const res = await fetch(provider.url, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      model: modelId,
-      messages: finalMessages,
-      temperature,
-      max_tokens: maxTokens
-    })
-  });
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+
+  let res;
+  try {
+    res = await fetch(provider.url, {
+      method: "POST",
+      signal: ctrl.signal,
+      headers,
+      body: JSON.stringify({
+        model: modelId,
+        messages: finalMessages,
+        temperature,
+        max_tokens: maxTokens
+      })
+    });
+  } finally {
+    clearTimeout(timer);
+  }
 
   if (!res.ok) {
     const txt = await res.text().catch(() => "");
@@ -467,7 +486,7 @@ async function callDirectProvider(env, providerName, modelId, messages, temperat
   return reply;
 }
 
-// ================= ROUTEUR INTELLIGENT =================
+// ================= ROUTEUR =================
 async function generateWithFallback(env, systemPrompt, history, media = null) {
   const errors = [];
 
@@ -477,9 +496,8 @@ async function generateWithFallback(env, systemPrompt, history, media = null) {
   const hasAudio = media && media.type === "audio" && media.data;
   const hasImage = media && media.type === "image" && media.data?.startsWith("data:image");
 
-  // ---------- 1. TEXTE SIMPLE : FreeFlix Pro avec messages structurés ----------
+  // 1. TEXTE : FreeFlix (2 modèles max)
   if (!hasAudio && !hasImage) {
-    // Construire le tableau messages structuré pour FreeFlix
     const structured = [{ role: "system", content: systemPrompt }];
     past.forEach(m => {
       let txt = m.content;
@@ -496,7 +514,6 @@ async function generateWithFallback(env, systemPrompt, history, media = null) {
       structured.push({ role: "user", content: lastTxt });
     }
 
-    // Prompt concaténé (fallback si messages pas supporté)
     const historyText = past.map(m => {
       let txt = m.content;
       if (typeof txt === "string" && txt.startsWith("{")) {
@@ -518,8 +535,7 @@ async function generateWithFallback(env, systemPrompt, history, media = null) {
 
     if (env.FREEFLIX_API_KEY) {
       const models = await getOrderedFreeFlixModels(env);
-      // On tente les 3 meilleurs modèles du plan (FreeFlix gère déjà son propre fallback interne)
-      for (const modelId of models.slice(0, 3)) {
+      for (const modelId of models.slice(0, 2)) {
         try {
           return await callFreeFlix(env, modelId, fullPrompt, structured);
         } catch (e) {
@@ -529,7 +545,7 @@ async function generateWithFallback(env, systemPrompt, history, media = null) {
     }
   }
 
-  // ---------- 2. MULTIMODAL (ou secours texte) : Gemini / OpenRouter directs ----------
+  // 2. MULTIMODAL ou secours direct
   const messages = [{ role: "system", content: systemPrompt }];
   past.forEach(m => {
     if (typeof m.content === "string" && m.content.startsWith("{")) {
@@ -563,12 +579,7 @@ async function generateWithFallback(env, systemPrompt, history, media = null) {
     messages.push(last);
   }
 
-  const providerOrder = hasAudio
-    ? ["gemini"]
-    : hasImage
-      ? ["gemini", "openrouter"]
-      : ["openrouter", "gemini"];
-
+  const providerOrder = hasAudio ? ["gemini"] : hasImage ? ["gemini", "openrouter"] : ["openrouter", "gemini"];
   for (const providerName of providerOrder) {
     const provider = DIRECT_PROVIDERS[providerName];
     if (!provider) continue;
@@ -589,7 +600,6 @@ async function generateWithFallback(env, systemPrompt, history, media = null) {
   throw new Error("Tous les fournisseurs ont échoué. Détails : " + errors.join(" | "));
 }
 
-// ================= CRON PROACTIF =================
 async function runProactiveCron(env) {
   console.log("Cron Veyra:", new Date().toISOString());
 }
