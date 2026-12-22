@@ -9,6 +9,7 @@ const App = {
   recorder: { active: false, mediaRecorder: null, stream: null, audioCtx: null },
   call: { active: false, startedAt: 0, timer: null, micEnabled: true, speakerEnabled: true, listening: false, sending: false, ttsSpeaking: false, vadTimer: null },
   _toastTimer: null,
+  _ttsFallback: null,
 
   init() {
     ["vyr-home-hero", "vyr-home-tools", "veyra-explore"].forEach(id => {
@@ -515,7 +516,15 @@ const App = {
     } catch (err) {
       if (typing) typing.remove();
       this.pushLocalMessage("assistant", "⚠️ " + (err.message || "Error"));
-    } finally { this.busy = false; this.$("btn-send").disabled = false; }
+      // FIX PROBLEME 2 : si erreur, on débloque quand même l'appel
+      this.call.sending = false;
+      if (this.call.active && this.call.micEnabled) this.startCallVAD();
+    } finally {
+      // FIX PROBLEME 2 : en appel, busy est géré dans applyServerReplies
+      // On ne le remet à false que si on est PAS en appel
+      if (!this.call.active) { this.busy = false; this.$("btn-send").disabled = false; }
+      this.call.sending = false;
+    }
   },
 
   applyServerReplies(res) {
@@ -530,11 +539,19 @@ const App = {
     conv.lastActive = Date.now();
     this.updateRelationshipUI();
     Storage.save(this.state);
+
+    // FIX PROBLEME 2 : on débloque AVANT de parler, sinon startCallVAD() fait return
+    this.call.sending = false;
+    this.busy = false;
+    if (this.$("btn-send")) this.$("btn-send").disabled = false;
+
     if (this.call.active && this.call.speakerEnabled && res.replies?.length) {
       this.speakText(res.replies[res.replies.length - 1], this.currentChar, () => {
         if (this.call.active && this.call.micEnabled) this.startCallVAD();
       });
-    } else if (this.call.active && this.call.micEnabled) this.startCallVAD();
+    } else if (this.call.active && this.call.micEnabled) {
+      this.startCallVAD();
+    }
   },
 
   pushLocalMessage(role, text) {
@@ -560,35 +577,59 @@ const App = {
     if (box) setTimeout(() => { box.scrollTop = box.scrollHeight; }, 40);
   },
 
-  // ===== VOICE / TTS - VERSION UNIVERSELLE =====
+  // ===== VOICE / TTS - VERSION CORRIGEE PROBLEME 2 =====
+  setCallStatus(text) {
+    const st = this.$("call-status");
+    if (st) st.textContent = text;
+  },
+
   speakText(text, character, onDone = null) {
     if (!("speechSynthesis" in window) || !text) { if (onDone) onDone(); return; }
     try {
       window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text.replace(/[*_`~]/g, ""));
+      if (this._ttsFallback) { clearTimeout(this._ttsFallback); this._ttsFallback = null; }
+
+      const clean = text.replace(/[*_`~]/g, "");
+      const utter = new SpeechSynthesisUtterance(clean);
       utter.lang = ({ fr: "fr-FR", en: "en-US", es: "es-ES" })[I18N.lang] || "fr-FR";
       utter.pitch = character?.voice?.pitch ?? 1;
       utter.rate = character?.voice?.rate ?? 1;
+
       if (this.call.active) {
         this.call.ttsSpeaking = true;
         const tr = this.$("call-transcript");
         if (tr) tr.textContent = text;
-        const st = this.$("call-status");
-        if (st) st.textContent = `${character.name} is speaking...`;
+        this.setCallStatus(`${character.name} is speaking...`);
         this.$("call-avatar-wrap")?.classList.add("speaking");
         this.$("call-wave")?.classList.add("playing");
       }
+
+      let done = false;
       const finish = () => {
+        if (done) return;
+        done = true;
+        if (this._ttsFallback) { clearTimeout(this._ttsFallback); this._ttsFallback = null; }
         if (this.call.active) {
           this.call.ttsSpeaking = false;
           this.$("call-avatar-wrap")?.classList.remove("speaking");
           this.$("call-wave")?.classList.remove("playing");
+          if (this.call.micEnabled) this.setCallStatus("🎙️ Listening... Parle, je t'écoute");
         }
         if (onDone) onDone();
       };
-      utter.onend = finish; utter.onerror = finish;
+      utter.onend = finish;
+      utter.onerror = finish;
+
+      // FALLBACK : si onend ne se déclenche pas sur mobile, on force la fin
+      const words = clean.split(/\s+/).length;
+      const estimated = Math.min(20000, Math.max(2500, (words / 2.5) * 1000 + 1500));
+      this._ttsFallback = setTimeout(finish, estimated);
+
       window.speechSynthesis.speak(utter);
-    } catch { if (this.call.active) this.call.ttsSpeaking = false; if (onDone) onDone(); }
+    } catch {
+      if (this.call.active) this.call.ttsSpeaking = false;
+      if (onDone) onDone();
+    }
   },
 
   async ensureMicPermission() {
@@ -606,7 +647,6 @@ const App = {
     if (!(await this.ensureMicPermission())) return;
     this.call = { active: true, startedAt: Date.now(), timer: null, micEnabled: true, speakerEnabled: true, listening: false, sending: false, ttsSpeaking: false, vadTimer: null };
 
-    // UNIVERSAL : on prend le perso actuellement ouvert
     const avatar = this.$("call-avatar");
     if (avatar) avatar.src = this.currentChar.image;
     const cName = this.$("call-name");
@@ -637,7 +677,7 @@ const App = {
       if (!this.call.active) return;
       this.$("call-avatar-wrap")?.classList.remove("speaking");
       this.$("call-wave")?.classList.remove("playing");
-      if (this.call.micEnabled) { if (cStatus) cStatus.textContent = "🎙️ Listening..."; this.startCallVAD(); }
+      if (this.call.micEnabled) { if (cStatus) cStatus.textContent = "🎙️ Listening... Parle, je t'écoute"; this.startCallVAD(); }
     });
   },
 
@@ -654,17 +694,26 @@ const App = {
       let chunks = [], speaking = false, silenceStart = 0, speechStart = 0;
       mediaRecorder.ondataavailable = e => { if (e.data?.size > 0) chunks.push(e.data); };
       mediaRecorder.onstop = async () => {
-        this.stopCallVAD();
+        // FIX : on ne rappelle pas stopCallVAD ici pour éviter la boucle
         if (!this.call.active || !this.call.micEnabled) return;
         const blob = new Blob(chunks, { type: mediaRecorder.mimeType || "audio/webm" });
-        if (blob.size < 1500) { this.startCallVAD(); return; }
+        if (blob.size < 1500) {
+          // Bruit / silence : on relance l'écoute, on n'envoie rien à l'IA
+          // Sinon l'IA invente une réponse
+          this.call.sending = false;
+          this.startCallVAD();
+          return;
+        }
         this.call.sending = true;
         const st = this.$("call-status");
         if (st) st.textContent = `${this.currentChar.name} is thinking...`;
         try {
           const wavData = await this.blobToWavBase64(blob);
           await this.sendMessage("", { type: "audio", data: wavData });
-        } catch { this.call.sending = false; this.startCallVAD(); }
+        } catch {
+          this.call.sending = false;
+          this.startCallVAD();
+        }
       };
       this.call.listening = true;
       this.call.vadTimer = setInterval(() => {
@@ -674,7 +723,11 @@ const App = {
         for (let i = 0; i < dataArray.length; i++) { const x = (dataArray[i] - 128) / 128; sum += x * x; }
         const rms = Math.sqrt(sum / dataArray.length), now = Date.now();
         if (rms > 0.035) {
-          if (!speaking) { speaking = true; speechStart = now; chunks = []; try { mediaRecorder.start(); } catch {} const st = this.$("call-status"); if (st) st.textContent = "🎙️ Listening..."; }
+          if (!speaking) {
+            speaking = true; speechStart = now; chunks = [];
+            try { mediaRecorder.start(); } catch {}
+            const st = this.$("call-status"); if (st) st.textContent = "🎙️ Listening...";
+          }
           silenceStart = 0;
         } else if (speaking) {
           if (!silenceStart) silenceStart = now;
@@ -699,6 +752,9 @@ const App = {
 
   endVoiceCall() {
     this.call.active = false; this.call.micEnabled = false;
+    this.call.sending = false;
+    this.call.ttsSpeaking = false;
+    if (this._ttsFallback) { clearTimeout(this._ttsFallback); this._ttsFallback = null; }
     if (this.call.timer) clearInterval(this.call.timer);
     this.stopCallVAD();
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
