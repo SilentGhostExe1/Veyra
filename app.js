@@ -8,6 +8,8 @@ const App = {
   currentSeeAll: "featured",
   recorder: { active: false, mediaRecorder: null, stream: null, audioCtx: null },
   call: { active: false, startedAt: 0, timer: null, micEnabled: true, speakerEnabled: true, listening: false, sending: false, ttsSpeaking: false, vadTimer: null, recognition: null },
+  _callPendingText: "",
+  _callSilenceTimer: null,
   _toastTimer: null,
   _ttsFallback: null,
 
@@ -228,7 +230,7 @@ const App = {
   renderMessages() {
     const box = this.$("messages"); if (!box) return; box.innerHTML = "";
     const conv = this.state.conversations[this.currentChar.id];
-    (conv.messages || []).forEach(m => this.appendMessageRow(m.role, m.content, m.t));
+    (conv.messages || []).forEach(m => { if (!m.callOnly) this.appendMessageRow(m.role, m.content, m.t); });
     this.scrollToBottom();
   },
   appendMessageRow(role, rawContent, ts) {
@@ -339,7 +341,6 @@ const App = {
     });
   },
 
-  // ===== SEND MESSAGE - AVEC MODE APPEL SILENCIEUX =====
   async sendMessage(overrideText = null, overrideMedia = null, opts = {}) {
     if (this.busy || !this.currentChar) return;
     const input = this.$("input");
@@ -349,22 +350,16 @@ const App = {
     if (overrideText === null && !overrideMedia) { input.value = ""; input.style.height = "auto"; }
     this.clearPendingMedia();
     this.applyRelationshipDynamics(text);
-
     const isCall = !!opts.silentCall;
-    // FIX 2 : en appel on ne pousse PAS de bulle Voice dans le chat
-    // On pousse juste le texte transcrit, et seulement si ce n'est pas un appel
-    // En appel on garde l'historique en mémoire mais sans afficher de bulle Voice
     if (media && !isCall) {
       this.pushLocalMessage("user", JSON.stringify({ type: media.type, data: media.type === "image" ? media.data : null, thumbnail: media.thumbnail || null, caption: text || "" }));
     } else if (!isCall) {
       this.pushLocalMessage("user", text);
     } else {
-      // En appel : on sauvegarde en mémoire pour le contexte, sans afficher de bulle Voice
       const conv = this.state.conversations[this.currentChar.id];
       conv.messages.push({ role: "user", content: text, t: Date.now(), callOnly: true });
       conv.lastActive = Date.now(); Storage.save(this.state);
     }
-
     this.busy = true; if (this.$("btn-send")) this.$("btn-send").disabled = true;
     const typing = (this.call.active || isCall) ? null : this.showTyping();
     try {
@@ -392,14 +387,9 @@ const App = {
   applyServerReplies(res, opts = {}) {
     const conv = this.state.conversations[this.currentChar.id];
     const isCall = !!opts.silentCall || this.call.active;
-    // En appel : on sauvegarde la réponse mais on ne l'affiche pas comme bulle de chat
-    // Elle s'affiche dans la carte de transcription de l'appel (call-transcript)
     (res.replies || []).forEach(r => {
-      if (isCall) {
-        conv.messages.push({ role: "assistant", content: r, t: Date.now(), callOnly: true });
-      } else {
-        this.pushLocalMessage("assistant", r);
-      }
+      if (isCall) { conv.messages.push({ role: "assistant", content: r, t: Date.now(), callOnly: true }); }
+      else { this.pushLocalMessage("assistant", r); }
     });
     if (res.state) {
       if (res.state.phase) conv.phase = res.state.phase;
@@ -431,10 +421,7 @@ const App = {
   },
   scrollToBottom() { const box = this.$("messages"); if (box) setTimeout(() => { box.scrollTop = box.scrollHeight; }, 40); },
 
-  // ===== VOICE - FIX TRANSCRIPTION + EMOJIS =====
   setCallStatus(text) { const st = this.$("call-status"); if (st) st.textContent = text; },
-
-  // FIX 3 : nettoie le texte pour la voix, ne dit plus "coeur violet étoile"
   cleanForSpeech(text) {
     if (!text) return "";
     return text
@@ -443,13 +430,11 @@ const App = {
       .replace(/\s+/g, " ")
       .trim();
   },
-
   speakText(text, character, onDone = null) {
     if (!("speechSynthesis" in window) || !text) { if (onDone) onDone(); return; }
     try {
       window.speechSynthesis.cancel();
       if (this._ttsFallback) { clearTimeout(this._ttsFallback); this._ttsFallback = null; }
-      // On parle SANS emojis, mais on affiche AVEC emojis
       const clean = this.cleanForSpeech(text);
       if (!clean) { if (onDone) onDone(); return; }
       const utter = new SpeechSynthesisUtterance(clean);
@@ -458,7 +443,7 @@ const App = {
       utter.rate = character?.voice?.rate ?? 1;
       if (this.call.active) {
         this.call.ttsSpeaking = true;
-        const tr = this.$("call-transcript"); if (tr) tr.textContent = text; // affichage avec emojis
+        const tr = this.$("call-transcript"); if (tr) tr.textContent = text;
         this.setCallStatus(`${character.name} is speaking...`);
         this.$("call-avatar-wrap")?.classList.add("speaking");
         this.$("call-wave")?.classList.add("playing");
@@ -517,9 +502,17 @@ const App = {
     });
   },
 
-  // ===== FIX 1 : VRAIE TRANSCRIPTION AVEC SpeechRecognition =====
+  // ===== TRANSCRIPTION CORRIGEE : ATTEND QUE TU FINISSES =====
   stopCallListening() {
-    try { if (this.call.recognition) { this.call.recognition.onend = null; this.call.recognition.onresult = null; this.call.recognition.stop(); } } catch {}
+    try {
+      if (this._callSilenceTimer) { clearTimeout(this._callSilenceTimer); this._callSilenceTimer = null; }
+      if (this.call.recognition) {
+        this.call.recognition.onend = null;
+        this.call.recognition.onresult = null;
+        this.call.recognition.onerror = null;
+        try { this.call.recognition.stop(); } catch {}
+      }
+    } catch {}
     this.call.recognition = null;
     this.stopCallVAD();
   },
@@ -528,52 +521,70 @@ const App = {
     if (!this.call.active || !this.call.micEnabled || this.call.sending || this.busy) return;
     this.stopCallListening();
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    // Si le téléphone supporte la transcription native, on l'utilise - c'est la vraie solution
-    if (SR) {
-      try {
-        const rec = new SR();
-        rec.lang = ({ fr: "fr-FR", en: "en-US", es: "es-ES" })[I18N.lang] || "fr-FR";
-        rec.continuous = false;
-        rec.interimResults = true;
-        rec.maxAlternatives = 1;
-        this.call.recognition = rec;
-        let finalText = "";
-        let silenceTimer = null;
-        const tr = this.$("call-transcript");
-        rec.onresult = (e) => {
-          let interim = "";
-          for (let i = e.resultIndex; i < e.results.length; i++) {
-            const t = e.results[i][0].transcript;
-            if (e.results[i].isFinal) finalText += t;
-            else interim += t;
-          }
-          const show = (finalText + " " + interim).trim();
-          if (show && tr) tr.textContent = `Toi : ${show}`;
-          if (this.$("call-status")) this.$("call-status").textContent = "🎙️ Listening...";
-          if (silenceTimer) clearTimeout(silenceTimer);
-          // Si l'utilisateur a fini de parler, on envoie après 1.2s de silence
-          silenceTimer = setTimeout(() => { try { rec.stop(); } catch {} }, 1200);
-        };
-        rec.onend = () => {
-          if (silenceTimer) clearTimeout(silenceTimer);
-          const text = finalText.trim();
-          this.call.recognition = null;
-          if (!this.call.active || !this.call.micEnabled) return;
-          if (!text) { this.startCallListening(); return; } // Rien entendu = on réécoute, on n'envoie pas du vide à l'IA
-          this.call.sending = true;
-          this.setCallStatus(`${this.currentChar.name} is thinking...`);
-          if (tr) tr.textContent = `Toi : ${text}`;
-          // FIX : on envoie du TEXTE transcrit, pas un fichier audio
-          this.sendMessage(text, null, { silentCall: true });
-        };
-        rec.onerror = () => { this.call.recognition = null; if (this.call.active) setTimeout(() => this.startCallListening(), 500); };
-        rec.start();
-        this.call.listening = true;
-        return;
-      } catch { /* fallback VAD en dessous */ }
-    }
-    // Fallback ancien système si SpeechRecognition n'existe pas
-    this.startCallVAD();
+    if (!SR) { this.startCallVAD(); return; }
+    try {
+      const rec = new SR();
+      rec.lang = ({ fr: "fr-FR", en: "en-US", es: "es-ES" })[I18N.lang] || "fr-FR";
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
+      this.call.recognition = rec;
+      let finalText = "";
+      let lastHeardAt = Date.now();
+      const tr = this.$("call-transcript");
+
+      const checkSilence = () => {
+        if (!this.call.active || !this.call.recognition) return;
+        const silence = Date.now() - lastHeardAt;
+        if (finalText.trim() && silence > 2200) {
+          const textToSend = finalText.trim();
+          finalText = "";
+          this._callPendingText = textToSend;
+          try { rec.stop(); } catch {}
+          return;
+        }
+        this._callSilenceTimer = setTimeout(checkSilence, 400);
+      };
+
+      rec.onresult = (e) => {
+        lastHeardAt = Date.now();
+        let interim = "";
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const t = e.results[i][0].transcript;
+          if (e.results[i].isFinal) { finalText += t + " "; }
+          else { interim += t; }
+        }
+        const show = (finalText + interim).trim();
+        if (show && tr) tr.textContent = `Toi : ${show}`;
+        if (this.$("call-status")) this.$("call-status").textContent = "🎙️ Listening...";
+      };
+
+      rec.onend = () => {
+        if (this._callSilenceTimer) { clearTimeout(this._callSilenceTimer); this._callSilenceTimer = null; }
+        this.call.recognition = null;
+        if (!this.call.active || !this.call.micEnabled) return;
+        const text = (this._callPendingText || finalText || "").trim();
+        this._callPendingText = "";
+        if (!text) { this.startCallListening(); return; }
+        this.call.sending = true;
+        this.setCallStatus(`${this.currentChar.name} is thinking...`);
+        if (tr) tr.textContent = `Toi : ${text}`;
+        this.sendMessage(text, null, { silentCall: true });
+      };
+
+      rec.onerror = (ev) => {
+        if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
+          this.setCallStatus("Micro bloqué - autorise le micro");
+          return;
+        }
+        this.call.recognition = null;
+        if (this.call.active && this.call.micEnabled) setTimeout(() => this.startCallListening(), 600);
+      };
+
+      rec.start();
+      this.call.listening = true;
+      this._callSilenceTimer = setTimeout(checkSilence, 400);
+    } catch { this.startCallVAD(); }
   },
 
   async startCallVAD() {
@@ -627,6 +638,7 @@ const App = {
   endVoiceCall() {
     this.call.active = false; this.call.micEnabled = false; this.call.sending = false; this.call.ttsSpeaking = false;
     if (this._ttsFallback) { clearTimeout(this._ttsFallback); this._ttsFallback = null; }
+    if (this._callSilenceTimer) { clearTimeout(this._callSilenceTimer); this._callSilenceTimer = null; }
     if (this.call.timer) clearInterval(this.call.timer);
     this.stopCallListening();
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
