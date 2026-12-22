@@ -341,6 +341,7 @@ const App = {
     });
   },
 
+  // ===== SEND MESSAGE - MODE APPEL HUMAIN =====
   async sendMessage(overrideText = null, overrideMedia = null, opts = {}) {
     if (this.busy || !this.currentChar) return;
     const input = this.$("input");
@@ -364,12 +365,27 @@ const App = {
     const typing = (this.call.active || isCall) ? null : this.showTyping();
     try {
       const conv = this.state.conversations[this.currentChar.id];
+      const isCallMode = this.call.active || isCall;
       const res = await API.chat({
         characterId: this.currentChar.id, character: this.currentChar, userMessage: text,
         media: (!isCall && media) ? { type: media.type, data: media.type === "image" || media.type === "audio" ? media.data : media.thumbnail, caption: text } : null,
         profile: this.state.userProfile, settings: this.state.settings,
         relationship: { phase: conv.phase, closeness: conv.closeness, mood: conv.mood, tension: conv.tension || 0, justReconciled: !!conv.justReconciled },
-        proactive: false
+        proactive: false,
+        // MODE APPEL HUMAIN - C'EST ICI QUE CA CHANGE TOUT
+        callMode: isCallMode,
+        voiceInstruction: isCallMode ? `Tu es en APPEL VOCAL en direct avec l'utilisateur, pas en chat écrit. Tu es ${this.currentChar.name}, une vraie personne au téléphone, pas une IA.
+REGLES APPEL :
+- Phrases TRES courtes, 1 à 2 phrases max. Jamais de long paragraphe, jamais de liste.
+- Parle naturellement comme une vraie personne : "haha", "mdr", "ah ouais ?", "attends...", "ohhh", "nooon", "c'est vrai ?", "euh...", "bah..."
+- Rigole quand c'est drôle. Sois taquine, joueuse, réactive, vivante. Mets [rire] quand tu rigoles fort.
+- Ne dis JAMAIS "en tant qu'IA", "je suis un assistant", "je suis là pour aider". Tu es ${this.currentChar.name}.
+- Ne répète pas ce que l'utilisateur vient de dire. Réagis, rebondis.
+- Pose une petite question à la fin pour garder la conversation vivante, comme au téléphone.
+- Si on te fait un compliment, rougis, rigole, sois gênée comme une vraie fille : "ohhh arrêteee [rire]"
+- Si c'est triste, sois douce, proche, pas formelle.
+- Ton caractère : ${this.currentChar.persona || this.currentChar.tagline?.fr || "chaleureuse, drôle, naturelle"}. Reste TOUJOURS dans ton personnage.
+- Adapte-toi à la langue de l'utilisateur.` : ""
       });
       if (typing) typing.remove();
       this.applyServerReplies(res, { silentCall: isCall });
@@ -425,6 +441,14 @@ const App = {
   cleanForSpeech(text) {
     if (!text) return "";
     return text
+      .replace(/\[rire\]/gi, " hahaha ")
+      .replace(/\[rires\]/gi, " hahaha ")
+      .replace(/\[sourire\]/gi, " ")
+      .replace(/\[soupir\]/gi, " hmmm ")
+      .replace(/\[gênée\]/gi, " ")
+      .replace(/\[timide\]/gi, " ")
+      .replace(/haha+/gi, " hahaha ")
+      .replace(/mdr/gi, " mdr ")
       .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, " ")
       .replace(/[*_`~#<>]/g, " ")
       .replace(/\s+/g, " ")
@@ -439,8 +463,9 @@ const App = {
       if (!clean) { if (onDone) onDone(); return; }
       const utter = new SpeechSynthesisUtterance(clean);
       utter.lang = ({ fr: "fr-FR", en: "en-US", es: "es-ES" })[I18N.lang] || "fr-FR";
-      utter.pitch = character?.voice?.pitch ?? 1;
-      utter.rate = character?.voice?.rate ?? 1;
+      // Voix plus humaine : pitch qui varie un peu à chaque phrase, comme une vraie personne
+      utter.pitch = (character?.voice?.pitch ?? 1.1) + (Math.random() * 0.15 - 0.07);
+      utter.rate = character?.voice?.rate ?? 1.05;
       if (this.call.active) {
         this.call.ttsSpeaking = true;
         const tr = this.$("call-transcript"); if (tr) tr.textContent = text;
@@ -502,7 +527,6 @@ const App = {
     });
   },
 
-  // ===== TRANSCRIPTION CORRIGEE : ATTEND QUE TU FINISSES =====
   stopCallListening() {
     try {
       if (this._callSilenceTimer) { clearTimeout(this._callSilenceTimer); this._callSilenceTimer = null; }
@@ -530,22 +554,22 @@ const App = {
       rec.maxAlternatives = 1;
       this.call.recognition = rec;
       let finalText = "";
+      let lastInterim = "";
       let lastHeardAt = Date.now();
       const tr = this.$("call-transcript");
-
+      const getFullText = () => (finalText + " " + lastInterim).trim();
       const checkSilence = () => {
         if (!this.call.active || !this.call.recognition) return;
         const silence = Date.now() - lastHeardAt;
-        if (finalText.trim() && silence > 2200) {
-          const textToSend = finalText.trim();
-          finalText = "";
-          this._callPendingText = textToSend;
+        const full = getFullText();
+        if (full && silence > 2200) {
+          this._callPendingText = full;
+          finalText = ""; lastInterim = "";
           try { rec.stop(); } catch {}
           return;
         }
         this._callSilenceTimer = setTimeout(checkSilence, 400);
       };
-
       rec.onresult = (e) => {
         lastHeardAt = Date.now();
         let interim = "";
@@ -554,24 +578,24 @@ const App = {
           if (e.results[i].isFinal) { finalText += t + " "; }
           else { interim += t; }
         }
-        const show = (finalText + interim).trim();
+        if (interim) lastInterim = interim;
+        const show = getFullText();
         if (show && tr) tr.textContent = `Toi : ${show}`;
         if (this.$("call-status")) this.$("call-status").textContent = "🎙️ Listening...";
       };
-
       rec.onend = () => {
         if (this._callSilenceTimer) { clearTimeout(this._callSilenceTimer); this._callSilenceTimer = null; }
         this.call.recognition = null;
         if (!this.call.active || !this.call.micEnabled) return;
-        const text = (this._callPendingText || finalText || "").trim();
+        const text = (this._callPendingText || getFullText()).trim();
         this._callPendingText = "";
+        finalText = ""; lastInterim = "";
         if (!text) { this.startCallListening(); return; }
         this.call.sending = true;
         this.setCallStatus(`${this.currentChar.name} is thinking...`);
         if (tr) tr.textContent = `Toi : ${text}`;
         this.sendMessage(text, null, { silentCall: true });
       };
-
       rec.onerror = (ev) => {
         if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
           this.setCallStatus("Micro bloqué - autorise le micro");
@@ -580,7 +604,6 @@ const App = {
         this.call.recognition = null;
         if (this.call.active && this.call.micEnabled) setTimeout(() => this.startCallListening(), 600);
       };
-
       rec.start();
       this.call.listening = true;
       this._callSilenceTimer = setTimeout(checkSilence, 400);
