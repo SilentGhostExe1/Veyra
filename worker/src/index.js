@@ -50,7 +50,6 @@ export default {
       if (url.pathname === "/api/chat-count" && request.method === "POST") return await handleChatCount(request, env, cors);
       if (url.pathname === "/api/push-subscribe" && request.method === "POST") return await handlePushSubscribe(request, env, cors);
       if (url.pathname === "/api/live-token" && request.method === "POST") return await handleLiveToken(request, env, cors);
-      // ===== NOUVEAU : SUPPORT + AUTH =====
       if (url.pathname === "/api/support" && request.method === "POST") return await handleSupport(request, env, cors);
       if (url.pathname === "/api/auth" && request.method === "POST") return await handleAuth(request, env, cors);
       if (url.pathname === "/api/support-list" && request.method === "GET") return await handleSupportList(url, env, cors);
@@ -67,13 +66,13 @@ export default {
 
 function json(data, headers, status = 200) { return new Response(JSON.stringify(data), { status, headers }); }
 
-// ===== APPEL TEMPS REEL GEMINI LIVE - jeton ephemere =====
+// ===== APPEL TEMPS REEL GEMINI LIVE - jeton ephemere v1alpha =====
 async function handleLiveToken(request, env, cors) {
   const { deviceId, characterId } = await request.json().catch(() => ({}));
   if (!deviceId || !characterId) return json({ error: "Paramètres manquants" }, cors, 400);
   if (!env.GEMINI_API_KEY) return json({ error: "GEMINI_API_KEY manquante" }, cors, 500);
   const now = Date.now();
-  const res = await fetch("https://generativelanguage.googleapis.com/v1beta/auth_tokens", {
+  const res = await fetch("https://generativelanguage.googleapis.com/v1alpha/auth_tokens", {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
     body: JSON.stringify({
