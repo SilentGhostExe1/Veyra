@@ -95,6 +95,21 @@ const App = {
       this.loadRealStats();
       this.startProactiveLoop();
       this.enablePush();
+      // ===== CORRECTION : rafraichir les notes/stats quand on revient dans l'app, sans la fermer =====
+      let lastRefresh = 0;
+      const refreshOnResume = () => {
+        if (document.visibilityState !== "visible") return;
+        const now = Date.now();
+        if (now - lastRefresh < 3000) return;
+        lastRefresh = now;
+        this.loadRealStats();
+        this.renderChats();
+        this.updateChatsBadge();
+      };
+      document.addEventListener("visibilitychange", refreshOnResume);
+      window.addEventListener("pageshow", refreshOnResume);
+      window.addEventListener("focus", refreshOnResume);
+      // ===== FIN DE LA CORRECTION =====
       console.log("App.init OK, chars:", this.allCharacters().length);
     } catch (err) {
       console.error("App.init CRASH:", err);
@@ -103,6 +118,17 @@ const App = {
         this.renderCharacterGrids();
         this.bindEvents();
       } catch (e2) { console.error("Fallback crash:", e2); }
+    }
+  },
+
+  async ensureMicPermission() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach(t => t.stop());
+      return true;
+    } catch {
+      this.toast("Microphone permission denied");
+      return false;
     }
   },
 
@@ -1436,26 +1462,3 @@ window.App = App;
 window.openSupport = openSupport;
 document.addEventListener("DOMContentLoaded", () => App.init());
 if (document.readyState !== "loading") App.init();
-// ===== Fonctions attendues par live.js =====
-App.ensureMicPermission = async function() {
-  try {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      this.toast("Micro non supporté sur ce navigateur");
-      return false;
-    }
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    stream.getTracks().forEach(t => t.stop());
-    return true;
-  } catch (e) {
-    this.toast("Autorise le micro pour appeler 🎙️");
-    return false;
-  }
-};
-
-// Filet de sécurité : si Gemini Live échoue, live.js retombe sur
-// l'ancien startVoiceCall de app.js. On le remplace par un message
-// propre pour éviter que les deux systèmes d'appel se battent.
-App.startVoiceCall = async function() {
-  this.toast("Appel indisponible pour le moment, réessaie dans un instant");
-  this.endVoiceCall();
-};
