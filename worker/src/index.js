@@ -2,21 +2,10 @@ const FREEFLIX_BASE = "https://freeflix-api-alpha.vercel.app/api/v1";
 const FREEFLIX_CHAT_URL = `${FREEFLIX_BASE}/ai/chat`;
 const FREEFLIX_MODELS_URL = `${FREEFLIX_BASE}/ai/models`;
 
-// ===== TES 13 MODELES FREEFLIX EXACTS - Plan Pro =====
 const PREFERRED_MODELS = [
-  "gemini-3.8-flash",
-  "gemini-3.6-flash",
-  "gemini-3.5-flash",
-  "gemini-2.5-flash",
-  "gemini-2.0-flash",
-  "gemini-gemma-4-31b",
-  "gemini-gemma-4-26b",
-  "mistral-small",
-  "openrouter-gemma",
-  "openrouter-free",
-  "gemini-3.5-flash-lite",
-  "gemini-2.5-flash-lite",
-  "mistral-codestral"
+  "gemini-3.8-flash","gemini-3.6-flash","gemini-3.5-flash","gemini-2.5-flash",
+  "gemini-2.0-flash","gemini-gemma-4-31b","gemini-gemma-4-26b","mistral-small",
+  "openrouter-gemma","openrouter-free","gemini-3.5-flash-lite","gemini-2.5-flash-lite","mistral-codestral"
 ];
 
 let MODEL_CACHE = { list: [], ts: 0 };
@@ -32,9 +21,7 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { headers: cors });
     const url = new URL(request.url);
     try {
-      if (url.pathname === "/api/health") {
-        return json({ ok: true, app: "veyra", db: !!env.DB, freeflix: !!env.FREEFLIX_API_KEY, gemini: !!env.GEMINI_API_KEY, openrouter: !!env.OPENROUTER_API_KEY, groq: !!env.GROQ_API_KEY }, cors);
-      }
+      if (url.pathname === "/api/health") return json({ ok: true, app: "veyra", db: !!env.DB, freeflix: !!env.FREEFLIX_API_KEY, gemini: !!env.GEMINI_API_KEY, openrouter: !!env.OPENROUTER_API_KEY, groq: !!env.GROQ_API_KEY }, cors);
       if (url.pathname === "/api/models" && request.method === "GET") return await handleModels(env, cors);
       if (url.pathname === "/api/state" && request.method === "GET") return await handleState(url, env, cors);
       if (url.pathname === "/api/sync" && request.method === "GET") return await handleSync(url, env, cors);
@@ -49,7 +36,6 @@ export default {
       if (url.pathname === "/api/view" && request.method === "POST") return await handleView(request, env, cors);
       if (url.pathname === "/api/chat-count" && request.method === "POST") return await handleChatCount(request, env, cors);
       if (url.pathname === "/api/push-subscribe" && request.method === "POST") return await handlePushSubscribe(request, env, cors);
-      if (url.pathname === "/api/live-token" && request.method === "POST") return await handleLiveToken(request, env, cors);
       if (url.pathname === "/api/support" && request.method === "POST") return await handleSupport(request, env, cors);
       if (url.pathname === "/api/auth" && request.method === "POST") return await handleAuth(request, env, cors);
       if (url.pathname === "/api/support-list" && request.method === "GET") return await handleSupportList(url, env, cors);
@@ -66,29 +52,7 @@ export default {
 
 function json(data, headers, status = 200) { return new Response(JSON.stringify(data), { status, headers }); }
 
-// ===== APPEL TEMPS REEL GEMINI LIVE - jeton ephemere v1alpha =====
-async function handleLiveToken(request, env, cors) {
-  const { deviceId, characterId } = await request.json().catch(() => ({}));
-  if (!deviceId || !characterId) return json({ error: "Paramètres manquants" }, cors, 400);
-  if (!env.GEMINI_API_KEY) return json({ error: "GEMINI_API_KEY manquante" }, cors, 500);
-  const now = Date.now();
-  const res = await fetch("https://generativelanguage.googleapis.com/v1alpha/auth_tokens", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
-    body: JSON.stringify({
-      uses: 1,
-      expireTime: new Date(now + 30 * 60000).toISOString(),
-      newSessionExpireTime: new Date(now + 2 * 60000).toISOString()
-    })
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data.name) {
-    return json({ error: "Token Gemini refuse: " + JSON.stringify(data).slice(0, 300) }, cors, 502);
-  }
-  return json({ ok: true, token: data.name, model: "gemini-4-live" }, cors);
-}
-
-// ===== SUPPORT + AUTH - Envoi automatique, sans ouvrir Gmail =====
+// ===== SUPPORT + AUTH =====
 async function handleAuth(request, env, cors) {
   const { deviceId, name, email } = await request.json().catch(() => ({}));
   if (!email || !email.includes("@")) return json({ error: "Email valide requis" }, cors, 400);
@@ -96,11 +60,9 @@ async function handleAuth(request, env, cors) {
   const now = Date.now();
   try {
     await env.DB.prepare("CREATE TABLE IF NOT EXISTS users_auth (device_id TEXT PRIMARY KEY, name TEXT, email TEXT, created_at INTEGER, updated_at INTEGER)").run();
-    await env.DB.prepare(`
-      INSERT INTO users_auth (device_id, name, email, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(device_id) DO UPDATE SET name = excluded.name, email = excluded.email, updated_at = excluded.updated_at
-    `).bind(id, name || "", email.toLowerCase().trim(), now, now).run();
+    await env.DB.prepare(`INSERT INTO users_auth (device_id, name, email, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(device_id) DO UPDATE SET name = excluded.name, email = excluded.email, updated_at = excluded.updated_at`)
+      .bind(id, name || "", email.toLowerCase().trim(), now, now).run();
   } catch (e) { return json({ error: e.message }, cors, 500); }
   return json({ ok: true, deviceId: id, name: name || "", email: email.toLowerCase().trim() }, cors);
 }
@@ -109,10 +71,10 @@ async function handleSupport(request, env, cors) {
   const { name, email, subject, message, deviceId } = await request.json().catch(() => ({}));
   if (!email || !email.includes("@")) return json({ error: "Email valide requis" }, cors, 400);
   if (!message || message.trim().length < 2) return json({ error: "Message requis" }, cors, 400);
-  const now = Date.now();
   try {
     await env.DB.prepare("CREATE TABLE IF NOT EXISTS support_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT, name TEXT, email TEXT, subject TEXT, message TEXT, status TEXT DEFAULT 'new', created_at INTEGER)").run();
-    await env.DB.prepare("INSERT INTO support_messages (device_id, name, email, subject, message, status, created_at) VALUES (?, ?, ?, ?, ?, 'new', ?)").bind(deviceId || "", name || "", email.toLowerCase().trim(), subject || "General Support", message.trim(), now).run();
+    await env.DB.prepare("INSERT INTO support_messages (device_id, name, email, subject, message, status, created_at) VALUES (?, ?, ?, ?, ?, 'new', ?)")
+      .bind(deviceId || "", name || "", email.toLowerCase().trim(), subject || "General Support", message.trim(), Date.now()).run();
   } catch (e) { return json({ error: e.message }, cors, 500); }
   try {
     if (env.RESEND_API_KEY) {
@@ -121,8 +83,7 @@ async function handleSupport(request, env, cors) {
         headers: { "Authorization": `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
         body: JSON.stringify({
           from: "Veyra Support <onboarding@resend.dev>",
-          to: ["veyraappstudio@gmail.com"],
-          reply_to: email,
+          to: ["veyraappstudio@gmail.com"], reply_to: email,
           subject: `[Veyra Support] ${subject || "General"} - de ${name || email}`,
           text: `De: ${name || ""} (${email})\nSujet: ${subject || ""}\nDevice: ${deviceId || ""}\n\n${message}`
         })
@@ -133,7 +94,8 @@ async function handleSupport(request, env, cors) {
 }
 
 async function handleSupportList(url, env, cors) {
-  if (url.searchParams.get("admin") !== "veyra2026") return json({ error: "Non autorisé" }, cors, 403);
+  // CORRIGE : la cle vient de Cloudflare (variable ADMIN_KEY), plus en dur dans le code
+  if (!env.ADMIN_KEY || url.searchParams.get("admin") !== env.ADMIN_KEY) return json({ error: "Non autorisé" }, cors, 403);
   try {
     await env.DB.prepare("CREATE TABLE IF NOT EXISTS support_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT, name TEXT, email TEXT, subject TEXT, message TEXT, status TEXT DEFAULT 'new', created_at INTEGER)").run();
     const rows = await env.DB.prepare("SELECT * FROM support_messages ORDER BY created_at DESC LIMIT 100").all();
@@ -148,9 +110,7 @@ async function handleModels(env, cors) {
     const raw = Array.isArray(data) ? data : (data.models || data.data || []);
     const ids = raw.map(i => typeof i === "string" ? i : (i.id || i.model || i.name || "")).filter(Boolean);
     return json({ count: ids.length, models: ids, ai_limit: data.ai_limit || null, ai_used: data.ai_used || null, ai_remaining: data.ai_remaining || null }, cors);
-  } catch (e) {
-    return json({ error: e.message }, cors, 500);
-  }
+  } catch (e) { return json({ error: e.message }, cors, 500); }
 }
 
 // ===== PUSH - VAPID =====
@@ -172,11 +132,9 @@ async function handlePushSubscribe(request, env, cors) {
   if (!deviceId || !subscription?.endpoint) return json({ error: "subscription requise" }, cors, 400);
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS push_subscriptions (device_id TEXT PRIMARY KEY, endpoint TEXT NOT NULL, p256dh TEXT, auth TEXT, updated_at INTEGER)").run().catch(() => {});
   const keys = subscription.keys || {};
-  await env.DB.prepare(`
-    INSERT INTO push_subscriptions (device_id, endpoint, p256dh, auth, updated_at)
-    VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(device_id) DO UPDATE SET endpoint = excluded.endpoint, p256dh = excluded.p256dh, auth = excluded.auth, updated_at = excluded.updated_at
-  `).bind(deviceId, subscription.endpoint, keys.p256dh || "", keys.auth || "", Date.now()).run();
+  await env.DB.prepare(`INSERT INTO push_subscriptions (device_id, endpoint, p256dh, auth, updated_at) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(device_id) DO UPDATE SET endpoint = excluded.endpoint, p256dh = excluded.p256dh, auth = excluded.auth, updated_at = excluded.updated_at`)
+    .bind(deviceId, subscription.endpoint, keys.p256dh || "", keys.auth || "", Date.now()).run();
   return json({ ok: true }, cors);
 }
 async function sendWebPush(env, deviceId, title) {
@@ -184,52 +142,50 @@ async function sendWebPush(env, deviceId, title) {
     if (!env.VAPID_PRIVATE_KEY || !env.VAPID_PUBLIC_KEY) return;
     const sub = await env.DB.prepare("SELECT endpoint FROM push_subscriptions WHERE device_id = ?").bind(deviceId).first();
     if (!sub?.endpoint) return;
-    const endpointUrl = new URL(sub.endpoint);
-    const origin = endpointUrl.origin;
+    const origin = new URL(sub.endpoint).origin;
     const pubBytes = b64urlDecode(env.VAPID_PUBLIC_KEY);
-    const x = b64urlEncode(pubBytes.slice(1, 33));
-    const y = b64urlEncode(pubBytes.slice(33, 65));
-    const d = env.VAPID_PRIVATE_KEY;
-    const jwk = { kty: "EC", crv: "P-256", x, y, d, ext: true };
+    const jwk = { kty: "EC", crv: "P-256", x: b64urlEncode(pubBytes.slice(1, 33)), y: b64urlEncode(pubBytes.slice(33, 65)), d: env.VAPID_PRIVATE_KEY, ext: true };
     const key = await crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
     const header = b64urlEncode(new TextEncoder().encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
     const payload = b64urlEncode(new TextEncoder().encode(JSON.stringify({ aud: origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: "mailto:veyraappstudio@gmail.com" })));
-    const toSign = new TextEncoder().encode(`${header}.${payload}`);
-    const sigRaw = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, toSign));
-    const r = sigRaw.slice(0, 32), s = sigRaw.slice(32, 64);
-    const derR = r[0] & 0x80 ? new Uint8Array([0, ...r]) : r;
-    const derS = s[0] & 0x80 ? new Uint8Array([0, ...s]) : s;
-    const der = new Uint8Array([0x30, 2 + derR.length + 2 + derS.length, 0x02, derR.length, ...derR, 0x02, derS.length, ...derS]);
-    const jwt = `${header}.${payload}.${b64urlEncode(der)}`;
-    await fetch(sub.endpoint, {
-      method: "POST",
-      headers: { "TTL": "86400", "Authorization": `vapid t=${jwt}, k=${env.VAPID_PUBLIC_KEY}` }
-    }).catch(() => {});
+    const sigRaw = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(`${header}.${payload}`)));
+    // CORRIGE : un JWT ES256 attend la signature BRUTE (r||s), pas le format DER
+    const jwt = `${header}.${payload}.${b64urlEncode(sigRaw)}`;
+    await fetch(sub.endpoint, { method: "POST", headers: { "TTL": "86400", "Authorization": `vapid t=${jwt}, k=${env.VAPID_PUBLIC_KEY}` } }).catch(() => {});
   } catch {}
 }
 
-// ===== CRON BONJOUR / BONSOIR =====
+// ===== CRON BONJOUR / BONSOIR - selon le fuseau de CHAQUE utilisateur =====
+function localHour(tz) {
+  try { return parseInt(new Date().toLocaleString("en-US", { hour: "numeric", hour12: false, timeZone: tz }), 10) % 24; }
+  catch { return new Date().getUTCHours(); }
+}
 async function runMorningEveningCron(env) {
   try {
-    const now = new Date();
-    const hourUTC = now.getUTCHours();
-    if (hourUTC !== 8 && hourUTC !== 21) return;
-    const isMorning = hourUTC === 8;
+    const now = Date.now();
     const convs = await env.DB.prepare(`
-      SELECT * FROM conversations WHERE last_proactive < ? AND last_active < ?
-    `).bind(Date.now() - 6 * 3600000, Date.now() - 3 * 3600000).all();
+      SELECT c.*, u.profile_json FROM conversations c
+      LEFT JOIN users u ON u.device_id = c.device_id
+      WHERE c.last_proactive < ? AND c.last_active < ?
+    `).bind(now - 6 * 3600000, now - 3 * 3600000).all();
     for (const conv of (convs.results || [])) {
       try {
-        const userCount = await env.DB.prepare("SELECT COUNT(*) as c FROM messages WHERE conversation_id = ? AND role = 'user'").bind(conv.id).first();
-        if (!userCount?.c) continue;
-        const last = await env.DB.prepare("SELECT role FROM messages WHERE conversation_id = ? ORDER BY created_at DESC LIMIT 1").bind(conv.id).first();
-        if (last?.role === "assistant") continue;
-        const charName = (conv.character_id || "Veyra").charAt(0).toUpperCase() + (conv.character_id || "Veyra").slice(1);
+        let tz = "UTC";
+        try { tz = JSON.parse(conv.profile_json || "{}").timezone || "UTC"; } catch {}
+        const h = localHour(tz);
+        if (h !== 8 && h !== 21) continue; // 8h et 21h CHEZ L'UTILISATEUR
+        const isMorning = h === 8;
+        const u = await env.DB.prepare("SELECT COUNT(*) as c, MAX(created_at) as lastUser FROM messages WHERE conversation_id = ? AND role = 'user'").bind(conv.id).first();
+        if (!u?.c) continue;
+        // CORRIGE : on bloque seulement si deja relance depuis le dernier message utilisateur
+        if ((conv.last_proactive || 0) > (u.lastUser || 0)) continue;
+        const rawId = String(conv.character_id || "");
+        const charName = /^[a-z]+$/i.test(rawId) ? rawId.charAt(0).toUpperCase() + rawId.slice(1) : "Veyra";
         const text = isMorning
           ? `Bonjour ☀️ J'ai pensé à toi ce matin, tu as bien dormi ?`
           : `Bonsoir 🌙 Tu me manques un peu ce soir, ta journée s'est bien passée ?`;
-        await env.DB.prepare("INSERT INTO messages (conversation_id, role, content, created_at) VALUES (?, 'assistant', ?, ?)").bind(conv.id, text, Date.now()).run();
-        await env.DB.prepare("UPDATE conversations SET unread = unread + 1, last_proactive = ?, updated_at = ? WHERE id = ?").bind(Date.now(), Date.now(), conv.id).run();
+        await env.DB.prepare("INSERT INTO messages (conversation_id, role, content, created_at) VALUES (?, 'assistant', ?, ?)").bind(conv.id, text, now).run();
+        await env.DB.prepare("UPDATE conversations SET unread = unread + 1, last_proactive = ?, updated_at = ? WHERE id = ?").bind(now, now, conv.id).run();
         await sendWebPush(env, conv.device_id, `Nouveau message de ${charName}`);
       } catch {}
     }
@@ -261,16 +217,11 @@ async function callFreeFlix(env, modelId, prompt, messages = null) {
   const t = setTimeout(() => ctrl.abort(), 12000);
   let res;
   try {
-    res = await fetch(FREEFLIX_CHAT_URL, {
-      method: "POST", signal: ctrl.signal,
+    res = await fetch(FREEFLIX_CHAT_URL, { method: "POST", signal: ctrl.signal,
       headers: { "Authorization": `Bearer ${env.FREEFLIX_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    });
+      body: JSON.stringify(payload) });
   } finally { clearTimeout(t); }
-  if (!res.ok) {
-    const txt = await res.text().catch(() => "");
-    throw new Error(`HTTP ${res.status} (${modelId}) ${txt.slice(0, 160)}`);
-  }
+  if (!res.ok) throw new Error(`HTTP ${res.status} (${modelId}) ${(await res.text().catch(() => "")).slice(0, 160)}`);
   const data = await res.json();
   const reply = data.reply || data.response || data.text || data.message || data.choices?.[0]?.message?.content;
   if (!reply) throw new Error(`Vide (${modelId})`);
@@ -279,8 +230,7 @@ async function callFreeFlix(env, modelId, prompt, messages = null) {
 
 async function callGeminiDirect(env, { systemPrompt, userMessage, media, character, callMode }) {
   if (!env.GEMINI_API_KEY) throw new Error("No GEMINI_API_KEY");
-  const model = "gemini-2.0-flash";
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${env.GEMINI_API_KEY}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${env.GEMINI_API_KEY}`;
   const parts = [];
   if (media && media.data) {
     const match = String(media.data).match(/^data:([^;]+);base64,(.+)$/);
@@ -297,32 +247,18 @@ async function callGeminiDirect(env, { systemPrompt, userMessage, media, charact
   const t = setTimeout(() => ctrl.abort(), 20000);
   let res;
   try {
-    res = await fetch(url, {
-      method: "POST", signal: ctrl.signal,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        system_instruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ parts }],
-        generationConfig: { temperature: 0.85, maxOutputTokens: callMode ? 120 : 450 },
-      }),
-    });
+    res = await fetch(url, { method: "POST", signal: ctrl.signal, headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ system_instruction: { parts: [{ text: systemPrompt }] }, contents: [{ parts }],
+        generationConfig: { temperature: 0.85, maxOutputTokens: callMode ? 120 : 450 } }) });
   } finally { clearTimeout(t); }
-  if (!res.ok) {
-    const txt = await res.text().catch(() => "");
-    throw new Error(`Gemini ${res.status} ${txt.slice(0, 200)}`);
-  }
+  if (!res.ok) throw new Error(`Gemini ${res.status} ${(await res.text().catch(() => "")).slice(0, 200)}`);
   const data = await res.json();
   const text = data?.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("") || "";
   if (!text) throw new Error("Gemini vide");
   return text.trim();
 }
 
-const OPENROUTER_MODELS = [
-  "openai/gpt-4o-mini",
-  "google/gemini-flash-1.5",
-  "anthropic/claude-3-haiku",
-  "meta-llama/llama-3.1-8b-instruct",
-];
+const OPENROUTER_MODELS = ["openai/gpt-4o-mini","google/gemini-flash-1.5","anthropic/claude-3-haiku","meta-llama/llama-3.1-8b-instruct"];
 
 async function callOpenRouterDirect(env, { systemPrompt, userMessage, history, callMode }) {
   if (!env.OPENROUTER_API_KEY) throw new Error("No OPENROUTER_API_KEY");
@@ -336,16 +272,9 @@ async function callOpenRouterDirect(env, { systemPrompt, userMessage, history, c
       const t = setTimeout(() => ctrl.abort(), 15000);
       let res;
       try {
-        res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-          method: "POST", signal: ctrl.signal,
-          headers: {
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${env.OPENROUTER_API_KEY}`,
-            "HTTP-Referer": "https://veyra.app",
-            "X-Title": "Veyra",
-          },
-          body: JSON.stringify({ model, messages, temperature: 0.85, max_tokens: callMode ? 120 : 450 }),
-        });
+        res = await fetch("https://openrouter.ai/api/v1/chat/completions", { method: "POST", signal: ctrl.signal,
+          headers: { "Content-Type": "application/json", "Authorization": `Bearer ${env.OPENROUTER_API_KEY}`, "HTTP-Referer": "https://veyra.app", "X-Title": "Veyra" },
+          body: JSON.stringify({ model, messages, temperature: 0.85, max_tokens: callMode ? 120 : 450 }) });
       } finally { clearTimeout(t); }
       if (!res.ok) throw new Error(`OpenRouter ${model} ${res.status}`);
       const data = await res.json();
@@ -365,21 +294,13 @@ async function callGroqVision(env, { systemPrompt, userMessage, media, character
   const t = setTimeout(() => ctrl.abort(), 20000);
   let res;
   try {
-    res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST", signal: ctrl.signal,
+    res = await fetch("https://api.groq.com/openai/v1/chat/completions", { method: "POST", signal: ctrl.signal,
       headers: { "Content-Type": "application/json", "Authorization": `Bearer ${env.GROQ_API_KEY}` },
-      body: JSON.stringify({
-        model: "meta-llama/llama-4-scout-17b-16e-instruct",
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: [
-            { type: "text", text: userMessage || `Décris ce que tu vois et réagis comme ${character?.name || "Luna"}, naturelle.` },
-            { type: "image_url", image_url: { url: imageUrl } }
-          ]}
-        ],
-        temperature: 0.85, max_tokens: 450
-      })
-    });
+      body: JSON.stringify({ model: "meta-llama/llama-4-scout-17b-16e-instruct",
+        messages: [ { role: "system", content: systemPrompt },
+          { role: "user", content: [ { type: "text", text: userMessage || `Décris ce que tu vois et réagis comme ${character?.name || "Luna"}, naturelle.` },
+            { type: "image_url", image_url: { url: imageUrl } } ] } ],
+        temperature: 0.85, max_tokens: 450 }) });
   } finally { clearTimeout(t); }
   if (!res.ok) throw new Error(`Groq Vision ${res.status} ${(await res.text().catch(() => "")).slice(0, 200)}`);
   const data = await res.json();
@@ -392,8 +313,7 @@ async function callGroqTranscribe(env, media) {
   if (!env.GROQ_API_KEY) throw new Error("No GROQ_API_KEY");
   const match = String(media?.data || "").match(/^data:([^;]+);base64,(.+)$/);
   if (!match) throw new Error("Groq Audio: pas de base64");
-  const mime = match[1], b64 = match[2];
-  const bin = atob(b64);
+  const mime = match[1], bin = atob(match[2]);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   const ext = mime.includes("wav") ? "wav" : mime.includes("mp4") ? "mp4" : mime.includes("webm") ? "webm" : "mp3";
@@ -405,11 +325,8 @@ async function callGroqTranscribe(env, media) {
   const t = setTimeout(() => ctrl.abort(), 25000);
   let res;
   try {
-    res = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
-      method: "POST", signal: ctrl.signal,
-      headers: { "Authorization": `Bearer ${env.GROQ_API_KEY}` },
-      body: form
-    });
+    res = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", { method: "POST", signal: ctrl.signal,
+      headers: { "Authorization": `Bearer ${env.GROQ_API_KEY}` }, body: form });
   } finally { clearTimeout(t); }
   if (!res.ok) throw new Error(`Groq Whisper ${res.status}`);
   const text = (await res.text()).trim();
@@ -426,11 +343,9 @@ async function callGroqChat(env, { systemPrompt, userMessage, history, callMode 
   const t = setTimeout(() => ctrl.abort(), 15000);
   let res;
   try {
-    res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST", signal: ctrl.signal,
+    res = await fetch("https://api.groq.com/openai/v1/chat/completions", { method: "POST", signal: ctrl.signal,
       headers: { "Content-Type": "application/json", "Authorization": `Bearer ${env.GROQ_API_KEY}` },
-      body: JSON.stringify({ model: "llama-3.3-70b-versatile", messages, temperature: 0.85, max_tokens: callMode ? 120 : 450 })
-    });
+      body: JSON.stringify({ model: "llama-3.3-70b-versatile", messages, temperature: 0.85, max_tokens: callMode ? 120 : 450 }) });
   } finally { clearTimeout(t); }
   if (!res.ok) throw new Error(`Groq Chat ${res.status}`);
   const data = await res.json();
@@ -443,12 +358,11 @@ async function handleLike(request, env, cors) {
   const { deviceId, characterId } = await request.json();
   if (!deviceId || !characterId) return json({ error: "Paramètres manquants" }, cors, 400);
   const existing = await env.DB.prepare("SELECT 1 FROM character_likes WHERE device_id = ? AND character_id = ?").bind(deviceId, characterId).first();
-  const now = Date.now();
   if (existing) {
     await env.DB.prepare("DELETE FROM character_likes WHERE device_id = ? AND character_id = ?").bind(deviceId, characterId).run();
     await env.DB.prepare("INSERT INTO character_stats (character_id, likes) VALUES (?, 0) ON CONFLICT(character_id) DO UPDATE SET likes = MAX(0, likes - 1)").bind(characterId).run();
   } else {
-    await env.DB.prepare("INSERT OR IGNORE INTO character_likes (device_id, character_id, created_at) VALUES (?, ?, ?)").bind(deviceId, characterId, now).run();
+    await env.DB.prepare("INSERT OR IGNORE INTO character_likes (device_id, character_id, created_at) VALUES (?, ?, ?)").bind(deviceId, characterId, Date.now()).run();
     await env.DB.prepare("INSERT INTO character_stats (character_id, likes) VALUES (?, 1) ON CONFLICT(character_id) DO UPDATE SET likes = likes + 1").bind(characterId).run();
   }
   const row = await env.DB.prepare("SELECT likes FROM character_stats WHERE character_id = ?").bind(characterId).first();
@@ -459,12 +373,11 @@ async function handleFollow(request, env, cors) {
   const { deviceId, targetId } = await request.json();
   if (!deviceId || !targetId) return json({ error: "Paramètres manquants" }, cors, 400);
   const existing = await env.DB.prepare("SELECT 1 FROM follows WHERE device_id = ? AND target_id = ?").bind(deviceId, targetId).first();
-  const now = Date.now();
   if (existing) {
     await env.DB.prepare("DELETE FROM follows WHERE device_id = ? AND target_id = ?").bind(deviceId, targetId).run();
     if (targetId === "veyra_studio") await env.DB.prepare("UPDATE studio_stats SET followers = MAX(0, followers - 1) WHERE id = 'studio'").run();
   } else {
-    await env.DB.prepare("INSERT OR IGNORE INTO follows (device_id, target_id, created_at) VALUES (?, ?, ?)").bind(deviceId, targetId, now).run();
+    await env.DB.prepare("INSERT OR IGNORE INTO follows (device_id, target_id, created_at) VALUES (?, ?, ?)").bind(deviceId, targetId, Date.now()).run();
     if (targetId === "veyra_studio") await env.DB.prepare("UPDATE studio_stats SET followers = followers + 1 WHERE id = 'studio'").run();
   }
   let followers = 0;
@@ -482,14 +395,13 @@ async function handleRate(request, env, cors) {
   const { deviceId, characterId, rating } = await request.json();
   const r = parseInt(rating, 10);
   if (!deviceId || !characterId || !r || r < 1 || r > 5) return json({ error: "Note 1-5 requise" }, cors, 400);
-  const now = Date.now();
   const existing = await env.DB.prepare("SELECT rating FROM character_ratings WHERE device_id = ? AND character_id = ?").bind(deviceId, characterId).first();
   if (existing) {
     const diff = r - existing.rating;
-    await env.DB.prepare("UPDATE character_ratings SET rating = ?, created_at = ? WHERE device_id = ? AND character_id = ?").bind(r, now, deviceId, characterId).run();
+    await env.DB.prepare("UPDATE character_ratings SET rating = ?, created_at = ? WHERE device_id = ? AND character_id = ?").bind(r, Date.now(), deviceId, characterId).run();
     await env.DB.prepare("INSERT INTO character_stats (character_id, rating_sum, rating_count) VALUES (?, ?, 1) ON CONFLICT(character_id) DO UPDATE SET rating_sum = rating_sum + ?").bind(characterId, diff, diff).run();
   } else {
-    await env.DB.prepare("INSERT INTO character_ratings (device_id, character_id, rating, created_at) VALUES (?, ?, ?, ?)").bind(deviceId, characterId, r, now).run();
+    await env.DB.prepare("INSERT INTO character_ratings (device_id, character_id, rating, created_at) VALUES (?, ?, ?, ?)").bind(deviceId, characterId, r, Date.now()).run();
     await env.DB.prepare("INSERT INTO character_stats (character_id, rating_sum, rating_count) VALUES (?, ?, 1) ON CONFLICT(character_id) DO UPDATE SET rating_sum = rating_sum + ?, rating_count = rating_count + 1").bind(characterId, r, r).run();
   }
   const row = await env.DB.prepare("SELECT rating_sum, rating_count FROM character_stats WHERE character_id = ?").bind(characterId).first();
@@ -519,7 +431,7 @@ async function handleChatCount(request, env, cors) {
 
 async function handleStats(url, env, cors) {
   const deviceId = url.searchParams.get("deviceId");
-  const ids = ["luna", "kai", "mia", "zeno", "aria", "leo", "marc", "nova", "rex", "jade", "lina", "vik", "elena"];
+  const ids = ["luna","kai","mia","zeno","aria","leo","marc","nova","rex","jade","lina","vik","elena"];
   const characters = {};
   try {
     const all = await env.DB.prepare("SELECT character_id FROM conversations UNION SELECT character_id FROM character_stats").all();
@@ -549,9 +461,7 @@ async function handleStats(url, env, cors) {
   } catch {}
   try {
     const f = await env.DB.prepare("SELECT target_id, COUNT(*) as c FROM follows GROUP BY target_id").all();
-    for (const row of (f.results || [])) {
-      if (characters[row.target_id]) characters[row.target_id].followers = row.c || 0;
-    }
+    for (const row of (f.results || [])) if (characters[row.target_id]) characters[row.target_id].followers = row.c || 0;
   } catch {}
   let studio = { followers: 0, following: 0 };
   try {
@@ -562,10 +472,7 @@ async function handleStats(url, env, cors) {
   if (deviceId) {
     try {
       const u = await env.DB.prepare("SELECT profile_json FROM users WHERE device_id = ?").bind(deviceId).first();
-      if (u?.profile_json) {
-        const p = JSON.parse(u.profile_json);
-        profile = { followers: p.followers || 0, following: p.following || 0 };
-      }
+      if (u?.profile_json) { const p = JSON.parse(u.profile_json); profile = { followers: p.followers || 0, following: p.following || 0 }; }
       const f = await env.DB.prepare("SELECT COUNT(*) as c FROM follows WHERE device_id = ?").bind(deviceId).first();
       profile.following = f?.c || 0;
       const fl = await env.DB.prepare("SELECT COUNT(*) as c FROM follows WHERE target_id = ?").bind(deviceId).first();
@@ -587,11 +494,9 @@ async function handleProfile(request, env, cors) {
   const { deviceId, profile, settings } = await request.json();
   if (!deviceId) return json({ error: "deviceId requis" }, cors, 400);
   const now = Date.now();
-  await env.DB.prepare(`
-    INSERT INTO users (device_id, profile_json, settings_json, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(device_id) DO UPDATE SET profile_json = excluded.profile_json, settings_json = excluded.settings_json, updated_at = excluded.updated_at
-  `).bind(deviceId, JSON.stringify(profile || {}), JSON.stringify(settings || {}), now, now).run();
+  await env.DB.prepare(`INSERT INTO users (device_id, profile_json, settings_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(device_id) DO UPDATE SET profile_json = excluded.profile_json, settings_json = excluded.settings_json, updated_at = excluded.updated_at`)
+    .bind(deviceId, JSON.stringify(profile || {}), JSON.stringify(settings || {}), now, now).run();
   return json({ ok: true }, cors);
 }
 
@@ -600,11 +505,7 @@ async function handleState(url, env, cors) {
   if (!deviceId) return json({ error: "deviceId requis" }, cors, 400);
   const user = await env.DB.prepare("SELECT profile_json, settings_json FROM users WHERE device_id = ?").bind(deviceId).first();
   const convs = await env.DB.prepare("SELECT * FROM conversations WHERE device_id = ?").bind(deviceId).all();
-  return json({
-    profile: user ? JSON.parse(user.profile_json) : {},
-    settings: user ? JSON.parse(user.settings_json) : {},
-    conversations: convs.results || []
-  }, cors);
+  return json({ profile: user ? JSON.parse(user.profile_json) : {}, settings: user ? JSON.parse(user.settings_json) : {}, conversations: convs.results || [] }, cors);
 }
 
 async function handleSync(url, env, cors) {
@@ -651,21 +552,25 @@ async function handleChat(request, env, cors, ctx) {
   let conv = await env.DB.prepare("SELECT * FROM conversations WHERE device_id = ? AND character_id = ?").bind(deviceId, characterId).first();
   if (!conv) {
     const convId = `${deviceId}_${characterId}`;
-    await env.DB.prepare(`
-      INSERT INTO conversations (id, device_id, character_id, phase, closeness, mood, tension, last_active, last_proactive, unread, updated_at)
-      VALUES (?, ?, ?, 'meeting', 5, 55, 0, ?, 0, 0, ?)
-    `).bind(convId, deviceId, characterId, now, now).run();
+    await env.DB.prepare(`INSERT INTO conversations (id, device_id, character_id, phase, closeness, mood, tension, last_active, last_proactive, unread, updated_at)
+      VALUES (?, ?, ?, 'meeting', 5, 55, 0, ?, 0, 0, ?)`).bind(convId, deviceId, characterId, now, now).run();
     conv = await env.DB.prepare("SELECT * FROM conversations WHERE id = ?").bind(convId).first();
   }
+
+  // ===== CORRIGE : la relance n'est plus bloquee parce que le perso a parle en dernier =====
   if (proactive) {
-    const userCountRow = await env.DB.prepare("SELECT COUNT(*) as c FROM messages WHERE conversation_id = ? AND role = 'user'").bind(conv.id).first();
-    const userCount = userCountRow?.c || 0;
-    if (userCount === 0) return json({ replies: [], state: { phase: conv.phase, closeness: conv.closeness, mood: conv.mood, tension: conv.tension } }, cors);
-    const lastRow = await env.DB.prepare("SELECT role, created_at FROM messages WHERE conversation_id = ? ORDER BY created_at DESC LIMIT 1").bind(conv.id).first();
-    if (lastRow?.role === "assistant") return json({ replies: [], state: { phase: conv.phase, closeness: conv.closeness, mood: conv.mood, tension: conv.tension } }, cors);
-    const lastPro = conv.last_proactive || 0;
-    if (now - lastPro < 30 * 60 * 1000) return json({ replies: [], state: { phase: conv.phase, closeness: conv.closeness, mood: conv.mood, tension: conv.tension } }, cors);
+    const u = await env.DB.prepare("SELECT COUNT(*) as c, MAX(created_at) as lastUser FROM messages WHERE conversation_id = ? AND role = 'user'").bind(conv.id).first();
+    if (!u?.c) return json({ replies: [], state: { phase: conv.phase, closeness: conv.closeness, mood: conv.mood, tension: conv.tension } }, cors);
+    if ((conv.last_proactive || 0) > (u.lastUser || 0)) {
+      return json({ replies: [], state: { phase: conv.phase, closeness: conv.closeness, mood: conv.mood, tension: conv.tension } }, cors);
+    }
+    const reason = proactiveContext?.reason || "";
+    const cooldown = reason === "promise_broken" ? 2 * 60 * 1000 : 10 * 60 * 1000;
+    if (now - (conv.last_proactive || 0) < cooldown) {
+      return json({ replies: [], state: { phase: conv.phase, closeness: conv.closeness, mood: conv.mood, tension: conv.tension } }, cors);
+    }
   }
+
   const hoursAway = (now - conv.last_active) / 3600000;
   const emo = emotional && Object.keys(emotional).length ? emotional : relationship;
   const moodFromFront = emo.mood || null;
@@ -688,8 +593,10 @@ async function handleChat(request, env, cors, ctx) {
   const firstRow = await env.DB.prepare("SELECT MIN(created_at) as first FROM messages WHERE conversation_id = ?").bind(conv.id).first();
   const firstMet = firstRow?.first || conv.updated_at || now;
   let weather = profile?.city ? await fetchWeather(profile.city) : "";
-  const systemPrompt = buildSystemPrompt({ character, profile, settings, conv: { ...conv, tension }, proactive, proactiveContext, hoursAway, firstMet, weather, callMode, humanRules: humanRules || emo.humanRules || "", emotionalState: emotionalState || emo.emotionalState || "", emotional: { mood: moodFromFront, conflict: conflictFromFront, conflictIntensity, promise, jealousyTrigger, stage: stageFromFront, behavior: emo.behavior || null } });
-  const reply = await generateWithFallback(env, systemPrompt, history, media, character, callMode);
+  const systemPrompt = buildSystemPrompt({ character, profile, settings, conv: { ...conv, tension }, proactive, proactiveContext, hoursAway, firstMet, weather, callMode,
+    humanRules: humanRules || emo.humanRules || "", emotionalState: emotionalState || emo.emotionalState || "",
+    emotional: { mood: moodFromFront, conflict: conflictFromFront, conflictIntensity, promise, jealousyTrigger, stage: stageFromFront, behavior: emo.behavior || null } });
+  const reply = await generateWithFallback(env, systemPrompt, history, media, character, callMode, proactive);
   const parts = [reply.replaceAll("|||", " ").replace(/\s+/g, " ").trim()].filter(Boolean);
   for (const p of parts) {
     await env.DB.prepare("INSERT INTO messages (conversation_id, role, content, created_at) VALUES (?, 'assistant', ?, ?)").bind(conv.id, p, Date.now()).run();
@@ -699,9 +606,8 @@ async function handleChat(request, env, cors, ctx) {
   let phase = closeness >= 85 ? "deep" : closeness >= 55 ? "stable" : closeness >= 20 ? "building" : "meeting";
   if (relationship.justReconciled) tension = Math.max(0, tension - 10);
   if (!proactive && /(désolé|desole|pardon|excuse|je m'excuse|sorry|perdón|perdon)/i.test(userMessage)) tension = Math.max(0, tension - 18);
-  await env.DB.prepare(`
-    UPDATE conversations SET phase = ?, closeness = ?, mood = ?, tension = ?, last_active = ?, updated_at = ?, unread = unread + ?, last_proactive = ? WHERE id = ?
-  `).bind(phase, closeness, mood, tension, proactive ? conv.last_active : now, now, proactive ? parts.length : 0, proactive ? now : (conv.last_proactive || 0), conv.id).run();
+  await env.DB.prepare(`UPDATE conversations SET phase = ?, closeness = ?, mood = ?, tension = ?, last_active = ?, updated_at = ?, unread = unread + ?, last_proactive = ? WHERE id = ?`)
+    .bind(phase, closeness, mood, tension, proactive ? conv.last_active : now, now, proactive ? parts.length : 0, proactive ? now : (conv.last_proactive || 0), conv.id).run();
   return json({ replies: parts, state: { phase, closeness, mood, tension } }, cors);
 }
 
@@ -758,15 +664,32 @@ function buildSystemPrompt({ character, profile, settings, conv, proactive, proa
   } else if (conflict === "argument") {
     emotionalBlock += `\nCONFLIT EN COURS - DISPUTE: Vous vous disputez. Tu défends ton point de vue, tu n'es pas d'accord, tu t'énerves un peu selon ton caractère. Ne deviens pas insultant, ne deviens pas méchant. Reste humain : tu peux être blessé(e), dire "ça m'a fait mal ce que tu as dit". Si il/elle s'excuse, tu te calmes progressivement.`;
   }
+
+  // ===== NOUVEAU : la relance selon l'humeur, et l'humeur evolue pendant l'absence =====
   let proactiveBlock = "";
   if (proactive) {
     const reason = proactiveContext?.reason || "inactive";
     const mins = proactiveContext?.minutesInactive || Math.round(hoursAway * 60);
     proactiveBlock = `\n[INITIATIVE - TU PARLES EN PREMIER] Tu envoies UN SEUL message, court, en 1 seul bloc. INTERDIT de séparer avec |||. INTERDIT d'inventer ce que l'utilisateur t'a dit, ce qu'il fait, ou une conversation qui n'existe pas. Tu ne sais pas ce qu'il fait, tu lui demandes simplement comment il va, avec tes mots. Raison: ${reason}, absence: ${mins} min.`;
-    if (reason === "promise_broken" && promise) proactiveBlock += ` Il t'avait dit "${promise.text}" et il n'est pas revenu depuis ${promise.overdueMinutes || mins} min. Tu lui reproches gentiment, en 1 seul message.`;
-    else if (reason === "morning") proactiveBlock += ` C'est le matin, petit bonjour.`;
-    else if (reason === "night") proactiveBlock += ` C'est le soir, petit message bonne nuit.`;
+    const relanceTone = {
+      in_love: "Tu es tendre et attachée. Tu dis que tu penses à lui/elle, que ça te manque déjà. Doux, pas de reproche.",
+      jealous: "Tu es jalouse. Ta relance pique : tu demandes où il/elle est, avec qui, sur un ton faussement léger. Pas de crise, juste la petite phrase qui montre que tu surveilles.",
+      vexed: "Tu es vexée. Message court, un peu froid, petite pique. Tu ne fais pas semblant que tout va bien.",
+      cold: "Tu es froide et distante. Très court, sec. Tu relances presque malgré toi, comme si tu t'en fichais. Aucune tendresse.",
+      sad: "Tu es un peu triste. Doux, vulnérable, tu demandes s'il/elle t'a oubliée. Pas de reproche agressif.",
+      calm: "Tu es de bonne humeur. Relance légère, taquine, drôle. Tu te moques gentiment du temps qu'il/elle met."
+    };
+    proactiveBlock += `\nTON DE TA RELANCE: ${relanceTone[mood] || relanceTone.calm}`;
+    if (reason === "promise_broken" && promise) {
+      proactiveBlock += ` Il t'avait dit "${promise.text}" et il n'est pas revenu depuis ${promise.overdueMinutes || mins} min.`;
+      if (mins >= 60) proactiveBlock += ` Ça fait longtemps maintenant : tu es passée de l'attente à la déception. Ton message le montre, tu n'attends plus vraiment de réponse.`;
+      else if (mins >= 15) proactiveBlock += ` Tu commences à être vexée, l'attente devient un reproche.`;
+      else proactiveBlock += ` C'est encore léger, tu taquines plus que tu reproches.`;
+    }
+    else if (reason === "morning") proactiveBlock += ` C'est le matin, petit bonjour dans ton humeur du moment.`;
+    else if (reason === "night") proactiveBlock += ` C'est le soir, petit message bonne nuit dans ton humeur du moment.`;
   }
+
   let behaviorBlock = "";
   if (behavior.textingStyle) behaviorBlock += `\nStyle de texto: ${behavior.textingStyle}.`;
   if (typeof behavior.attachment === "number") behaviorBlock += ` Attachement: ${behavior.attachment} (0=détaché, 1=très attaché).`;
@@ -830,10 +753,14 @@ Règles :
 - 2 à 4 phrases, style SMS naturel, sans markdown.`;
 }
 
-async function generateWithFallback(env, systemPrompt, history, media = null, character = null, callMode = false) {
+async function generateWithFallback(env, systemPrompt, history, media = null, character = null, callMode = false, proactive = false) {
   const errors = [];
   const past = history.slice(0, -1), last = history[history.length - 1];
-  const userMessage = last?.content || "";
+  // CORRIGE : en proactif, le dernier message est souvent celui du perso.
+  // Sans ca, le modele croit repondre a son propre message et repete / reste vide.
+  const userMessage = proactive
+    ? "[L'utilisateur ne t'a rien ecrit. C'est toi qui ecris en premier, selon les instructions INITIATIVE ci-dessus. Un seul message court.]"
+    : (last?.content || "");
   if (media && (media.type === "image" || media.type === "video")) {
     try { return await callGeminiDirect(env, { systemPrompt, userMessage, media, character, callMode }); }
     catch (e) { errors.push(`Gemini-image: ${e.message}`); }
@@ -872,8 +799,8 @@ async function generateWithFallback(env, systemPrompt, history, media = null, ch
   catch (e) { errors.push(`Groq: ${e.message}`); }
   const structured = [{ role: "system", content: systemPrompt }];
   past.forEach(m => structured.push({ role: m.role, content: m.content }));
-  if (last) structured.push({ role: "user", content: last.content });
-  const promptText = `${systemPrompt}\n\nHistorique:\n${past.map(m => `${m.role}: ${m.content}`).join("\n")}\nUtilisateur: ${last?.content || ""}`;
+  structured.push({ role: "user", content: userMessage });
+  const promptText = `${systemPrompt}\n\nHistorique:\n${past.map(m => `${m.role}: ${m.content}`).join("\n")}\nUtilisateur: ${userMessage}`;
   const models = await getOrderedModels(env);
   for (const modelId of models.slice(0, 2)) {
     try { return await callFreeFlix(env, modelId, promptText, structured); }
