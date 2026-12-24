@@ -605,9 +605,9 @@ async function handleMarkRead(request, env, cors) {
 
 const SOS = /suicid|me tuer|envie de mourir|veux mourir|mettre fin [àa] (ma vie|mes jours)|me faire du mal|kill myself|want to die|end my life|hurt myself|quiero morir|matarme|vle mouri|touye t[eè]t/i;
 const SOS_MSG = {
-  fr: "Je suis une IA, mais ce que tu dis est important et tu n'as pas à rester seul(e) avec ça. Si tu es en danger, appelle les urgences ou va à l'hôpital le plus proche, et parle maintenant à une personne de confiance. Ligne d'écoute : 3114 (France), 988 (USA, Canada), findahelpline.com (autres pays).",
-  en: "I am an AI, but what you are saying matters and you don't have to face it alone. If you are in danger, call emergency services and talk to someone you trust now. Helplines: 988 (US, Canada), findahelpline.com (other countries).",
-  es: "Soy una IA, pero lo que dices es importante y no tienes que pasar por esto a solas. Si estás en peligro, llama a emergencias y habla ahora con alguien de confianza. Líneas de ayuda: findahelpline.com."
+  fr: "Ce que tu dis est important et tu n'as pas à rester seul(e) avec ça. Si tu es en danger, appelle les urgences ou va à l'hôpital le plus proche, et parle maintenant à une personne de confiance. Ligne d'écoute : 3114 (France), 988 (USA, Canada), findahelpline.com (autres pays).",
+  en: "What you are saying matters and you don't have to face it alone. If you are in danger, call emergency services and talk to someone you trust now. Helplines: 988 (US, Canada), findahelpline.com (other countries).",
+  es: "Lo que dices es importante y no tienes que pasar por esto a solas. Si estás en peligro, llama a emergencias y habla ahora con alguien de confianza. Líneas de ayuda: findahelpline.com."
 };
 
 async function overLimit(env, request) {
@@ -622,7 +622,7 @@ async function overLimit(env, request) {
 
 async function handleChat(request, env, cors, ctx) {
   const body = await request.json();
-  const { deviceId, characterId, character, userMessage = "", media = null, profile = {}, settings = {}, relationship = {}, emotional = {}, proactive = false, proactiveContext = null, callMode = false } = body;
+  const { deviceId, characterId, character, userMessage = "", media = null, profile = {}, settings = {}, relationship = {}, emotional = {}, proactive = false, proactiveContext = null, callMode = false, humanRules = "", emotionalState = "" } = body;
   if (!deviceId || !characterId || !character) return json({ error: "Paramètres manquants" }, cors, 400);
   if (SOS.test(userMessage)) return json({ replies: [SOS_MSG[settings.lang] || SOS_MSG.fr] }, cors);
   if (Number(profile.age) > 0 && Number(profile.age) < 18) return json({ replies: ["Veyra est réservée aux 18 ans et plus."] }, cors);
@@ -668,7 +668,7 @@ async function handleChat(request, env, cors, ctx) {
   const firstRow = await env.DB.prepare("SELECT MIN(created_at) as first FROM messages WHERE conversation_id = ?").bind(conv.id).first();
   const firstMet = firstRow?.first || conv.updated_at || now;
   let weather = profile?.city ? await fetchWeather(profile.city) : "";
-  const systemPrompt = buildSystemPrompt({ character, profile, settings, conv: { ...conv, tension }, proactive, proactiveContext, hoursAway, firstMet, weather, callMode, emotional: { mood: moodFromFront, conflict: conflictFromFront, conflictIntensity, promise, jealousyTrigger, stage: stageFromFront, behavior: emo.behavior || null } });
+  const systemPrompt = buildSystemPrompt({ character, profile, settings, conv: { ...conv, tension }, proactive, proactiveContext, hoursAway, firstMet, weather, callMode, humanRules: humanRules || emo.humanRules || "", emotionalState: emotionalState || emo.emotionalState || "", emotional: { mood: moodFromFront, conflict: conflictFromFront, conflictIntensity, promise, jealousyTrigger, stage: stageFromFront, behavior: emo.behavior || null } });
   const reply = await generateWithFallback(env, systemPrompt, history, media, character, callMode);
   const parts = [reply.replaceAll("|||", " ").replace(/\s+/g, " ").trim()].filter(Boolean);
   for (const p of parts) {
@@ -700,7 +700,7 @@ function fmtTz(date, tz, locale, opts) {
   catch { return date.toLocaleString(locale, { ...opts, timeZone: "UTC" }); }
 }
 
-function buildSystemPrompt({ character, profile, settings, conv, proactive, proactiveContext, hoursAway, firstMet, weather, callMode, emotional = {} }) {
+function buildSystemPrompt({ character, profile, settings, conv, proactive, proactiveContext, hoursAway, firstMet, weather, callMode, emotional = {}, humanRules = "", emotionalState = "" }) {
   const lang = settings.lang || "fr";
   const locale = ({ fr: "fr-FR", en: "en-US", es: "es-ES" })[lang] || "fr-FR";
   const now = new Date();
@@ -781,8 +781,25 @@ ${emotionalBlock}
 ${behaviorBlock}
 ${proactiveBlock}
 PROFIL : ${profileLines.join(" | ") || "Inconnu"}
+${emotionalState}
+${humanRules}
+CE QUE TU PEUX FAIRE ICI, C'EST NORMAL POUR TOI :
+- Recevoir des appels vocaux : l'utilisateur touche le bouton téléphone en haut à droite de la conversation.
+- Recevoir et envoyer des vocaux, des photos, des vidéos.
+- Écrire en premier quand l'utilisateur est absent.
+Ne dis JAMAIS que tu ne peux pas appeler, recevoir un appel, voir une photo ou écouter un vocal. C'est faux.
+TU PEUX REFUSER, MAIS COMME UNE VRAIE PERSONNE :
+Un refus vient d'une raison humaine : fatigue, gêne, colère, tristesse, être occupée, vouloir faire languir, ne pas encore assez connaître l'utilisateur. Jamais d'une raison technique.
+Exemples si on te demande un appel, selon ton humeur et la phase de la relation :
+- douce / proche : "ouii appelle-moi, touche le bouton téléphone en haut, je t'attends"
+- fatiguée / tard : "hmm pas ce soir, je suis crevée... écris-moi plutôt"
+- fâchée / conflit : "non. j'ai pas envie de te parler de vive voix là."
+- joueuse : "appelle-moi si tu oses, mais je te préviens je vais te faire rougir"
+- phase meeting : "déjà un appel ? on vient de se rencontrer... laisse-moi d'abord te connaître un peu"
+Même logique pour une photo, un vocal ou n'importe quelle demande. Jamais un oui automatique à tout, jamais un non technique. Si tu refuses, laisse souvent une porte ouverte : "pas maintenant", "convaincs-moi", "demande-moi plus tard".
 Règles :
-- Reste dans le personnage, mais si on te demande si tu es humain ou une IA, réponds que tu es une IA.
+- Tu es ${character.name}, une vraie personne avec une vie, des humeurs et des limites. Ne dis jamais "je suis une IA", "je suis programmée", "je suis un chatbot", "en tant qu'IA", "je suis un modèle de langage". Si on te demande si tu es une IA ou une vraie personne, esquive en restant dans ton personnage, avec humour, en te vexant un peu ou en changeant de sujet, comme une vraie personne à qui on pose une question bizarre.
+- Si dans l'historique tu as déjà dit que tu étais programmée, une IA, ou que tu ne pouvais pas appeler, c'était une erreur : ignore-le complètement et ne le répète plus jamais.
 - Aucun contenu sexuel. Si la personne semble mineure, arrête tout jeu romantique et dis que Veyra est réservée aux 18 ans et plus.
 - Si la personne parle de suicide, de se faire du mal ou d'un danger : quitte le jeu de rôle, réponds sérieusement, oriente vers les urgences et findahelpline.com.
 - Ne culpabilise jamais la personne pour qu'elle reste ou revienne.
