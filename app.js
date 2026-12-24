@@ -19,6 +19,7 @@ const App = {
   recorder: { active: false, mediaRecorder: null, stream: null, audioCtx: null },
   call: { active: false, startedAt: 0, timer: null, micEnabled: true, speakerEnabled: true, listening: false, sending: false, ttsSpeaking: false, vadTimer: null, recognition: null, live: false },
   _live: { ws: null, stream: null, audioCtx: null, workletNode: null, sourceNode: null, playCtx: null, playGain: null, nextPlayTime: 0, sources: [], ready: false, userText: "", aiText: "" },
+  _liveError: "",
   _callPendingText: "",
   _callSilenceTimer: null,
   _toastTimer: null,
@@ -208,10 +209,8 @@ const App = {
       }
       Storage.save(this.state);
       this.renderCharacterGrids(); this.renderProfile(); this.updateChatsBadge();
-      // CORRECTION : ne rouvrir la fiche que si elle est deja affichee
       if (this.currentChar && this.$("char-sheet")?.classList.contains("active")) this.openCharacterSheet(this.currentChar.id);
       if (this.currentCreator && this.$("creator-sheet")?.classList.contains("active")) {
-        // CORRECTION : mettre a jour les compteurs affiches sur la page createur
         if (this.currentCreator.name === "Veyra Studio" && typeof VEYRA_STUDIO !== "undefined") {
           this.currentCreator.followers = VEYRA_STUDIO.followers;
           this.currentCreator.following = VEYRA_STUDIO.following;
@@ -297,7 +296,7 @@ const App = {
   toast(msg) {
     const t = this.$("toast"); if (!t) return;
     t.textContent = msg; t.classList.add("show");
-    clearTimeout(this._toastTimer); this._toastTimer = setTimeout(() => t.classList.remove("show"), 2200);
+    clearTimeout(this._toastTimer); this._toastTimer = setTimeout(() => t.classList.remove("show"), 6000);
   },
   openActionSheet(title, items) {
     const sheet = this.$("action-sheet"); if (!sheet) return;
@@ -410,7 +409,6 @@ const App = {
         if (char.creator.name === "Veyra Studio" || !char.creator.name) {
           merged.name = base.name; merged.handle = base.handle; merged.bio = char.creator.bio || base.bio;
           merged.avatar = VEYRA_LOGO;
-          // CORRECTION : compteurs uniquement depuis Cloudflare, jamais le 0 en dur du perso
           merged.followers = base.followers;
           merged.following = base.following;
           merged.verified = true; merged.isPro = true; merged.joined = char.creator.joined || base.joined;
@@ -458,7 +456,6 @@ const App = {
     if (grid) list.forEach(c => grid.appendChild(this.createCharacterCard(c)));
     if (this.$("char-sheet")) this.$("char-sheet").classList.remove("active");
     if (this.$("creator-sheet")) this.$("creator-sheet").classList.add("active");
-    // CORRECTION : chiffres frais a chaque ouverture de la page createur
     this.loadRealStats();
   },
   openCharacterSheet(charId) {
@@ -496,7 +493,6 @@ const App = {
     if (likeBtnSheet) { const isLiked = (this.state.likedCharacters || []).includes(charId); likeBtnSheet.textContent = isLiked ? "♥ Liked" : "♡ Like"; likeBtnSheet.classList.toggle("liked", isLiked); likeBtnSheet.onclick = () => this.toggleLike(charId); }
     const addBtn = this.$("sheet-add-lib");
     if (addBtn) { const inLib = (this.state.customCharacters || []).some(c => c.id === char.id); addBtn.classList.toggle("saved", inLib); addBtn.innerHTML = inLib ? `<svg><use href="#ico-check"/></svg> In Library` : `<svg><use href="#ico-bookmark"/></svg> Add to Library`; }
-    // CORRECTION navigation : fermer la page createur et le voir-tout avant d'ouvrir la fiche
     if (this.$("creator-sheet")) this.$("creator-sheet").classList.remove("active");
     if (this.$("all-sheet")) this.$("all-sheet").classList.remove("active");
     if (this.$("char-sheet")) this.$("char-sheet").classList.add("active");
@@ -1149,6 +1145,7 @@ Regles d'appel :
     if (!(await this.ensureMicPermission())) return;
     const L = this._live;
     L.ready = false; L.userText = ""; L.aiText = ""; L.sources = [];
+    this._liveError = "";
     this.call = { active: true, startedAt: Date.now(), timer: null, micEnabled: true, speakerEnabled: true, listening: false, sending: false, ttsSpeaking: false, vadTimer: null, recognition: null, live: true };
     const avatar = this.$("call-avatar"); if (avatar) avatar.src = this.currentChar.image;
     if (this.$("call-name")) this.$("call-name").textContent = this.currentChar.name;
@@ -1237,13 +1234,14 @@ Regles d'appel :
           if (this.call.active) this.setCallStatus("🎙️ Listening... Parle, je t'écoute");
         }
       };
-      L.ws.onerror = () => { if (!L.ready) this.liveFallback(); };
-      L.ws.onclose = () => {
-        if (!L.ready && this.call.active) { this.liveFallback(); return; }
+      L.ws.onerror = () => { if (!L.ready) { this._liveError = this._liveError || "WebSocket erreur"; this.liveFallback(); } };
+      L.ws.onclose = (ev) => {
+        if (!L.ready && this.call.active) { this._liveError = `WS fermee code ${ev.code} ${ev.reason || ""}`.trim(); this.liveFallback(); return; }
         if (this.call.active && L.ready) { this.setCallStatus("Appel termine"); setTimeout(() => this.endVoiceCall(), 800); }
       };
     } catch (err) {
       console.error("Live call error:", err);
+      this._liveError = err.message || String(err);
       this.liveFallback();
     }
   },
@@ -1286,7 +1284,8 @@ Regles d'appel :
   liveFallback() {
     if (!this.call.active) return;
     this.liveCleanup();
-    this.toast("Appel temps reel indisponible, mode classique");
+    this.toast("Live KO: " + (this._liveError || "raison inconnue"));
+    this._liveError = "";
     this.startLegacyVoiceCall();
   },
   async startLegacyVoiceCall() {
