@@ -1171,7 +1171,7 @@ Regles d'appel :
       L.playGain = L.playCtx.createGain();
       L.playGain.connect(L.playCtx.destination);
       L.nextPlayTime = L.playCtx.currentTime;
-      const wsUrl = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=" + encodeURIComponent(data.token);
+      const wsUrl = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=" + encodeURIComponent(data.token);
       L.ws = new WebSocket(wsUrl);
       L.ws.onopen = () => {
         const lang = (typeof I18N !== "undefined" ? I18N.lang : "fr") || "fr";
