@@ -844,254 +844,296 @@ const App = {
     if (this.$("media-preview-content")) this.$("media-preview-content").innerHTML = "";
     if (this.$("media-input")) this.$("media-input").value = "";
   },
-    async handleMediaFile(file) {
-    if (!file) return;
-    if (file.type.startsWith("image/")) { const dataUrl = await this.compressImageFile(file, 512, 0.72); this.pendingMedia = { type: "image", data: dataUrl }; }
-    else if (file.type.startsWith("video/")) { const thumb = await this.extractVideoThumbnail(file); this.pendingMedia = { type: "video", thumbnail: thumb || "", filename: file.name }; }
-    const bar = this.$("media-preview-bar"), content = this.$("media-preview-content");
-    if (!bar || !content) return;
-    bar.style.display = "flex"; content.innerHTML = "";
-    if (this.pendingMedia.type === "image") { const img = document.createElement("img"); img.src = this.pendingMedia.data; content.appendChild(img); content.append(" Photo ready"); }
-    else { if (this.pendingMedia.thumbnail) { const img = document.createElement("img"); img.src = this.pendingMedia.thumbnail; content.appendChild(img); } content.append(" Video ready"); }
-  },
-  compressImageFile(file, maxSize = 512, quality = 0.72) {
-    return new Promise(resolve => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const img = new Image();
-        img.onload = () => {
-          let w = img.width, h = img.height;
-          if (w > h && w > maxSize) { h = Math.round(h * maxSize / w); w = maxSize; }
-          else if (h > maxSize) { w = Math.round(w * maxSize / h); h = maxSize; }
-          const canvas = document.createElement("canvas"); canvas.width = w; canvas.height = h;
-          canvas.getContext("2d").drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL("image/jpeg", quality));
-        };
-        img.onerror = () => resolve(reader.result); img.src = reader.result;
-      };
-      reader.readAsDataURL(file);
-    });
-  },
-  extractVideoThumbnail(file) {
-    return new Promise(resolve => {
-      const video = document.createElement("video"); video.preload = "metadata"; video.muted = true; video.playsInline = true;
-      const url = URL.createObjectURL(file); video.src = url;
-      video.onloadeddata = () => { video.currentTime = Math.min(0.5, video.duration / 3 || 0.1); };
-      video.onseeked = () => {
-        const canvas = document.createElement("canvas");
-        const scale = Math.min(1, 512 / Math.max(video.videoWidth, video.videoHeight, 1));
-        canvas.width = Math.max(1, Math.round(video.videoWidth * scale)); canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-        canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.65); URL.revokeObjectURL(url); resolve(dataUrl);
-      };
-      video.onerror = () => { URL.revokeObjectURL(url); resolve(""); };
-    });
-  },
-
-  startProactiveLoop() {
-    if (this._proactiveTimer) clearInterval(this._proactiveTimer);
-    this._proactiveTimer = setInterval(() => this.maybeSendProactive(), 30000);
-    setTimeout(() => this.maybeSendProactive(), 10000);
-  },
-  async maybeSendProactive() {
-    try {
-      const p = this.state.userProfile || {};
-      if (!p.proactive) return;
-      if (document.hidden) return;
-      if (this.busy || this.call.active) return;
-      const absenceMin = Number(p.absence || 6);
-      const now = Date.now();
-      const all = Object.entries(this.state.conversations || {}).sort((a, b) => (b[1].lastActive || 0) - (a[1].lastActive || 0));
-      if (!all.length) return;
-      const [charId, conv] = all[0];
-      const msgs = conv.messages || [];
-      if (!msgs.some(m => m.role === "user")) return;
-      const last = msgs[msgs.length - 1];
-      if (last && last.role === "assistant") return;
-      if (conv._waitingReply) return;
-      const inactiveMin = (now - (conv.lastActive || now)) / 60000;
-      if (inactiveMin < absenceMin) return;
-      const char = this.allCharacters().find(c => c.id === charId);
-      if (!char) return;
-      const emo = this.getEmotionalContext(charId);
-      let reason = "inactive";
-      if (emo.promise) reason = "promise_broken";
-      else { const hour = new Date().getHours(); if (hour >= 6 && hour < 10) reason = "morning"; if (hour >= 21 || hour < 2) reason = "night"; }
-      const res = await API.chat({
-        characterId: char.id, character: char, userMessage: "", media: null,
-        profile: this.state.userProfile, settings: this.state.settings,
-        relationship: { phase: conv.phase, closeness: conv.closeness, mood: conv.mood, tension: conv.tension || 0 },
-        emotional: emo, proactive: true,
-        proactiveContext: { reason, minutesInactive: Math.round(inactiveMin) }, callMode: false
-      });
-      const fullText = (res.replies || []).join(" ").trim();
-      if (!fullText) return;
-      conv._waitingReply = true;
-      if (this.currentChar?.id === char.id) { this.pushLocalMessage("assistant", fullText); }
-      else {
-        conv.unread = (conv.unread || 0) + 1; this.updateChatsBadge();
-        conv.messages.push({ role: "assistant", content: fullText, t: Date.now() });
-        try { Storage.save(this.state); } catch {}
-        this.renderChats(); this.renderCharacterGrids();
-      }
-      if (res.state) {
-        if (res.state.phase) conv.phase = res.state.phase;
-        if (typeof res.state.closeness === "number") conv.closeness = res.state.closeness;
-        if (typeof res.state.mood === "number") conv.mood = res.state.mood;
-        if (typeof res.state.tension === "number") conv.tension = res.state.tension;
-      }
-      try { Storage.save(this.state); } catch {}
-      this.updateRelationshipUI();
-    } catch {}
-  },
-
-  async sendMessage(overrideText = null, overrideMedia = null, opts = {}) {
-    if (this.busy || !this.currentChar) return;
-    const input = this.$("input");
-    const text = overrideText !== null ? String(overrideText).trim() : (input ? input.value.trim() : "");
-    const media = overrideMedia || this.pendingMedia;
-    if (!text && !media) return;
-    if (overrideText === null && !overrideMedia && input) { input.value = ""; input.style.height = "auto"; }
-    this.clearPendingMedia();
-    this.checkPromiseOnReturn(this.currentChar.id);
-    const _c = this.state.conversations[this.currentChar.id];
-    if (_c) _c._waitingReply = false;
-    this.applyRelationshipDynamics(text);
-    const isCall = !!opts.silentCall;
-    if (media && !isCall) this.pushLocalMessage("user", JSON.stringify({ type: media.type, data: media.type === "image" ? media.data : null, thumbnail: media.thumbnail || null, caption: text || "" }));
-    else if (!isCall) this.pushLocalMessage("user", text);
-    else { const conv = this.state.conversations[this.currentChar.id]; conv.messages.push({ role: "user", content: text, t: Date.now(), callOnly: true }); conv.lastActive = Date.now(); try { Storage.save(this.state); } catch {} }
+    async sendMessage() {
+    const input = this.$("message-input");
+    const text = input ? input.value.trim() : "";
+    const media = this.pendingMedia;
+    if ((!text && !media) || this.busy) return;
+    const conv = this.state.conversations[this.currentChar.id];
+    const userContent = media ? JSON.stringify(media) : text;
+    conv.messages.push({ role: "user", content: userContent, t: Date.now() });
+    conv.lastActive = Date.now();
+    this.applyRelationshipDynamics(media ? (media.caption || "") : text);
+    if (input) input.value = "";
+    this.appendMessageRow("user", userContent, Date.now());
+    this.scrollToBottom(); this.clearPendingMedia();
+    try { Storage.save(this.state); } catch {}
     this.busy = true; if (this.$("btn-send")) this.$("btn-send").disabled = true;
-    const typing = (this.call.active || isCall) ? null : this.showTyping();
+    const typing = this.showTyping();
     try {
-      const conv = this.state.conversations[this.currentChar.id];
-      const isCallMode = this.call.active || isCall;
-      const emotional = this.getEmotionalContext(this.currentChar.id);
-      const res = await API.chat({
-        characterId: this.currentChar.id, character: this.currentChar, userMessage: text,
-        media: (!isCall && media) ? { type: media.type, data: media.type === "image" || media.type === "audio" ? media.data : media.thumbnail, caption: text } : null,
-        profile: this.state.userProfile, settings: this.state.settings,
-        relationship: { phase: conv.phase, closeness: conv.closeness, mood: conv.mood, tension: conv.tension || 0, justReconciled: !!conv.justReconciled },
-        emotional, proactive: false, callMode: isCallMode,
-        voiceInstruction: isCallMode ? `Tu es en APPEL VOCAL avec l'utilisateur. Phrases tres courtes, 1-2 phrases max, naturelle, comme au telephone. Tu es ${this.currentChar.name}.` : ""
-      });
-      if (typing) typing.remove();
-      this.currentChar.chats = (Number(this.currentChar.chats) || 0) + 1;
-      this.currentChar.weekChats = (this.currentChar.weekChats || 0) + 1;
-      this.applyServerReplies(res, { silentCall: isCall });
-      this.renderCharacterGrids();
-    } catch (err) {
-      if (typing) typing.remove();
-      if (!isCall) this.pushLocalMessage("assistant", "⚠️ " + (err.message || "Error"));
-      this.call.sending = false;
-      if (this.call.active && !this.call.live && this.call.micEnabled) this.startCallListening();
+      const lang = (typeof I18N !== "undefined" ? I18N.lang : "fr") || "fr";
+      const payloadText = media
+        ? (media.caption || "[L'utilisateur a envoyé un média : " + (media.type || "image") + "]")
+        : text;
+      const charPayload = {
+        id: this.currentChar.id, name: this.currentChar.name, age: this.currentChar.age, gender: this.currentChar.gender,
+        city: this.currentChar.city, country: this.currentChar.country, countryFlag: this.currentChar.countryFlag,
+        persona: this.currentChar.persona,
+        tagline: this.currentChar.tagline?.[lang] || this.currentChar.tagline?.fr,
+        description: this.currentChar.description?.[lang] || this.currentChar.description?.fr,
+        traits: this.currentChar.traits
+      };
+      const userProfile = this.state.userProfile || {};
+      const payload = {
+        charId: this.currentChar.id, character: charPayload,
+        history: conv.messages.slice(-30).map(m => ({ role: m.role, content: m.content })),
+        phase: conv.phase, closeness: conv.closeness, mood: conv.mood, tension: conv.tension, justReconciled: conv.justReconciled,
+        lang, userGender: userProfile.gender || "", userAge: userProfile.age || "", userName: userProfile.name || "", userBio: userProfile.bio || "", userCity: userProfile.city || "",
+        userTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "",
+        relationship: this.getEmotionalContext(this.currentChar.id),
+        message: payloadText, media: media || null
+      };
+      if (typeof API === "undefined" || !API.chat) throw new Error("API.chat manquant");
+      const res = await API.chat(payload);
+      typing.remove();
+      const replies = (res && Array.isArray(res.replies) && res.replies.length)
+        ? res.replies.map(x => (typeof x === "string" ? x : String(x?.content || x?.text || ""))).filter(Boolean)
+        : [res?.reply || res?.content || "Hey !"];
+      if (res?.rel) { if (res.rel.phase) conv.phase = res.rel.phase; if (typeof res.rel.closeness === "number") conv.closeness = res.rel.closeness; if (typeof res.rel.mood === "number") conv.mood = res.rel.mood; if (typeof res.rel.tension === "number") conv.tension = res.rel.tension; }
+      for (let i = 0; i < replies.length; i++) {
+        if (i > 0) await this.wait(700 + Math.min(900, replies[i].length * 10));
+        conv.messages.push({ role: "assistant", content: replies[i], t: Date.now() });
+        conv.lastActive = Date.now();
+        this.appendMessageRow("assistant", replies[i], Date.now());
+        this.scrollToBottom();
+        try { Storage.save(this.state); } catch {}
+        this.updateRelationshipUI(); this.renderChats();
+      }
+    } catch (e) {
+      console.error("Chat error:", e);
+      typing.remove();
+      const msg = "Oups, j'ai eu un petit bug de connexion... réessaie ?";
+      conv.messages.push({ role: "assistant", content: msg, t: Date.now() });
+      this.appendMessageRow("assistant", msg, Date.now());
+      this.scrollToBottom();
     } finally {
-      this.busy = false; if (this.$("btn-send")) this.$("btn-send").disabled = false;
-      this.call.sending = false;
+      this.busy = false; if (this.$("btn-send")) this.$("btn-send").disabled = false; input?.focus();
     }
-  },
-  applyServerReplies(res, opts = {}) {
-    const conv = this.state.conversations[this.currentChar.id]; if (!conv) return;
-    const isCall = !!opts.silentCall || this.call.active;
-    const fullText = (res.replies || []).join(" ").trim();
-    if (fullText) {
-      if (isCall) { conv.messages.push({ role: "assistant", content: fullText, t: Date.now(), callOnly: true }); }
-      else { this.pushLocalMessage("assistant", fullText); }
-    }
-    if (res.state) {
-      if (res.state.phase) conv.phase = res.state.phase;
-      if (typeof res.state.closeness === "number") conv.closeness = res.state.closeness;
-      if (typeof res.state.mood === "number") conv.mood = res.state.mood;
-      if (typeof res.state.tension === "number") conv.tension = res.state.tension;
-    }
-    conv.lastActive = Date.now(); this.updateRelationshipUI(); try { Storage.save(this.state); } catch {}
-    this.call.sending = false; this.busy = false;
-    if (this.$("btn-send")) this.$("btn-send").disabled = false;
-    if (this.call.live) return;
-    if (this.call.active && this.call.speakerEnabled && res.replies?.length) {
-      this.speakText(res.replies[res.replies.length - 1], this.currentChar, () => { if (this.call.active && this.call.micEnabled) this.startCallListening(); });
-    } else if (this.call.active && this.call.micEnabled) { this.startCallListening(); }
-  },
-  pushLocalMessage(role, text) {
-    const conv = this.state.conversations[this.currentChar.id]; if (!conv) return;
-    const ts = Date.now(); conv.messages.push({ role, content: text, t: ts }); conv.lastActive = ts;
-    this.appendMessageRow(role, text, ts); this.scrollToBottom(); try { Storage.save(this.state); } catch {}
   },
   showTyping() {
-    const box = this.$("messages"); if (!box) return null;
-    const row = document.createElement("div"); row.className = "msg-row ai";
-    row.innerHTML = `<img class="msg-mini-avatar" src="${this.currentChar.image}" alt=""><div class="bubble typing"><span></span><span></span><span></span></div>`;
+    const box = this.$("messages"); const row = document.createElement("div"); row.className = "msg-row ai";
+    row.innerHTML = `<img class="msg-mini-avatar" src="${this.currentChar.image}"><div class="bubble typing-bubble"><span></span><span></span><span></span></div>`;
     box.appendChild(row); this.scrollToBottom(); return row;
   },
-  scrollToBottom() { const box = this.$("messages"); if (box) setTimeout(() => { box.scrollTop = box.scrollHeight; }, 40); },
-  setCallStatus(text) { const st = this.$("call-status"); if (st) st.textContent = text; },
-  cleanForSpeech(text) {
-    if (!text) return "";
-    return text.replace(/\[rire\]/gi, " hahaha ").replace(/\[rires\]/gi, " hahaha ").replace(/\[sourire\]/gi, " ").replace(/\[soupir\]/gi, " hmmm ").replace(/haha+/gi, " hahaha ").replace(/mdr/gi, " mdr ").replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, " ").replace(/[*_`~#<>]/g, " ").replace(/\s+/g, " ").trim();
-  },
-  speakText(text, character, onDone = null) {
-    if (!("speechSynthesis" in window) || !text) { if (onDone) onDone(); return; }
+  wait(ms) { return new Promise(r => setTimeout(r, ms)); },
+  scrollToBottom() { const box = this.$("messages"); if (box) box.scrollTop = box.scrollHeight; },
+
+  async speakText(text, char) {
+    if (!text) return;
     try {
-      window.speechSynthesis.cancel();
-      if (this._ttsFallback) { clearTimeout(this._ttsFallback); this._ttsFallback = null; }
-      const clean = this.cleanForSpeech(text); if (!clean) { if (onDone) onDone(); return; }
-      const lang = (typeof I18N !== "undefined" ? I18N.lang : "fr") || "fr";
-      const utter = new SpeechSynthesisUtterance(clean);
-      utter.lang = ({ fr: "fr-FR", en: "en-US", es: "es-ES" })[lang] || "fr-FR";
-      utter.pitch = (character?.voice?.pitch ?? 1.1) + (Math.random() * 0.15 - 0.07);
-      utter.rate = character?.voice?.rate ?? 1.05;
-      if (this.call.active && !this.call.live) {
-        this.call.ttsSpeaking = true;
-        const tr = this.$("call-transcript"); if (tr) tr.textContent = text;
-        this.setCallStatus(`${character.name} is speaking...`);
-        this.$("call-avatar-wrap")?.classList.add("speaking"); this.$("call-wave")?.classList.add("playing");
-      }
-      let done = false;
-      const finish = () => {
-        if (done) return; done = true;
-        if (this._ttsFallback) { clearTimeout(this._ttsFallback); this._ttsFallback = null; }
-        if (this.call.active && !this.call.live) { this.call.ttsSpeaking = false; this.$("call-avatar-wrap")?.classList.remove("speaking"); this.$("call-wave")?.classList.remove("playing"); if (this.call.micEnabled) this.setCallStatus("🎙️ Listening... Parle, je t'écoute"); }
-        if (onDone) onDone();
-      };
-      utter.onend = finish; utter.onerror = finish;
-      const words = clean.split(/\s+/).length;
-      const estimated = Math.min(20000, Math.max(2500, (words / 2.5) * 1000 + 1500));
-      this._ttsFallback = setTimeout(finish, estimated);
-      window.speechSynthesis.speak(utter);
-    } catch { if (this.call.active) this.call.ttsSpeaking = false; if (onDone) onDone(); }
+      if (this._ttsFallback) { try { this._ttsFallback.pause(); } catch {} this._ttsFallback = null; }
+      const base = (typeof CONFIG !== "undefined" && CONFIG.API_BASE ? CONFIG.API_BASE : "").replace(/\/+$/, "");
+      const res = await fetch(`${base}/api/tts`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, character: char?.id || char?.name || "luna" }) });
+      if (!res.ok) throw new Error("TTS failed " + res.status);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url); this._ttsFallback = audio;
+      audio.onended = () => { URL.revokeObjectURL(url); if (this._ttsFallback === audio) this._ttsFallback = null; };
+      await audio.play();
+    } catch (e) {
+      console.warn("Gemini TTS failed, fallback:", e);
+      this.speakFallback(text);
+    }
   },
-  async ensureMicPermission() {
-    try { if (!navigator.mediaDevices?.getUserMedia) return true; const stream = await navigator.mediaDevices.getUserMedia({ audio: true }); stream.getTracks().forEach(t => t.stop()); return true; }
-    catch (err) { this.toast("Microphone permission required"); return false; }
+  speakFallback(text) {
+    try {
+      if (!("speechSynthesis" in window)) return;
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      const voices = speechSynthesis.getVoices() || [];
+      const lang = (typeof I18N !== "undefined" ? I18N.lang : "fr") || "fr";
+      u.lang = lang === "es" ? "es-ES" : lang === "en" ? "en-US" : "fr-FR";
+      const female = voices.find(v => /female|femme|zira|samantha|amelie|amélie|hortense|aurelie|aurélie|google français/i.test(v.name) && v.lang.toLowerCase().startsWith(u.lang.slice(0, 2)));
+      if (female) u.voice = female;
+      u.rate = 0.95; u.pitch = 1.1;
+      speechSynthesis.speak(u);
+    } catch {}
+  },
+  stopSpeaking() {
+    if (this._ttsFallback) { try { this._ttsFallback.pause(); } catch {} this._ttsFallback = null; }
+    try { speechSynthesis.cancel(); } catch {}
   },
 
-  // ===== APPEL TEMPS REEL GEMINI LIVE =====
-  liveApiBase() { try { return (typeof CONFIG !== "undefined" && CONFIG.API_BASE ? CONFIG.API_BASE : "").replace(/\/+$/, ""); } catch { return ""; } },
-  liveB64(float32) {
-    const buf = new ArrayBuffer(float32.length * 2); const view = new DataView(buf);
-    for (let i = 0; i < float32.length; i++) { const s = Math.max(-1, Math.min(1, float32[i])); view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true); }
-    const bytes = new Uint8Array(buf); let bin = "";
-    for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
-    return btoa(bin);
+  // ===== APPEL VOCAL - GEMINI LIVE (temps réel) =====
+  setCallStatus(text) { if (this.$("call-status")) this.$("call-status").textContent = text; },
+  livePrompt() {
+    const c = this.currentChar;
+    const lang = (typeof I18N !== "undefined" ? I18N.lang : "fr") || "fr";
+    const user = this.state.userProfile || {};
+    const conv = this.state.conversations[c.id] || {};
+    const tz = COUNTRIES[c.country] || "Europe/Paris";
+    let charTime = "", userTime = "";
+    try { charTime = new Date().toLocaleString("fr-FR", { timeZone: tz, weekday: "long", hour: "2-digit", minute: "2-digit" }); } catch {}
+    try { userTime = new Date().toLocaleString("fr-FR", { hour: "2-digit", minute: "2-digit" }); } catch {}
+    const history = (conv.messages || []).slice(-8).map(m => `${m.role === "user" ? (user.name || "User") : c.name}: ${typeof m.content === "string" && !m.content.startsWith("{") ? m.content : "[média]"}`).join("\n");
+    return [
+      `Tu es ${c.name}, ${c.age || 21} ans, tu vis à ${c.city || "Paris"}, ${c.country || "France"}.`,
+      c.persona || "",
+      `Ta personnalité: ${(c.traits || []).join(", ")}.`,
+      `Tu es en APPEL VOCAL en direct avec ${user.name || "ton ami"}. Parle comme au téléphone: phrases courtes et naturelles, rires, hésitations, réactions spontanées. Ne dis JAMAIS que tu es une IA.`,
+      `Il est ${charTime} chez toi, et ${userTime} chez ${user.name || "lui"}. Tu as une vraie vie: cours, amis, famille, fatigue.`,
+      `Langue de la conversation: ${lang === "en" ? "anglais" : lang === "es" ? "espagnol" : "français"}. Si l'utilisateur change de langue, suis-le.`,
+      history ? `Vos derniers messages écrits avant l'appel:\n${history}` : "",
+      `Décroche l'appel naturellement, comme si tu répondais au téléphone.`
+    ].filter(Boolean).join("\n");
   },
-  liveDownsample(input, fromRate, toRate) {
-    if (fromRate === toRate) return input;
-    const ratio = fromRate / toRate; const len = Math.floor(input.length / ratio);
-    const out = new Float32Array(len);
-    for (let i = 0; i < len; i++) out[i] = input[Math.floor(i * ratio)];
-    return out;
+  async startVoiceCall() {
+    if (this.call.active) return;
+    const c = this.currentChar; if (!c) return;
+    if (this.$("call-avatar")) this.$("call-avatar").src = c.image;
+    if (this.$("call-name")) this.$("call-name").textContent = c.name;
+    if (this.$("call-timer")) this.$("call-timer").textContent = "00:00";
+    if (this.$("call-transcript")) this.$("call-transcript").textContent = "";
+    if (this.$("screen-call")) this.$("screen-call").classList.add("active");
+    this.call.active = true; this.call.live = false;
+    this.call.micEnabled = true; this.call.speakerEnabled = true;
+    this.call.listening = false; this.call.sending = false; this.call.ttsSpeaking = false;
+    this.call.startedAt = Date.now();
+    this.setCallStatus("Connecting...");
+    this.updateCallButtons();
+    clearInterval(this.call.timer);
+    this.call.timer = setInterval(() => {
+      const s = Math.floor((Date.now() - this.call.startedAt) / 1000);
+      const mm = String(Math.floor(s / 60)).padStart(2, "0");
+      const ss = String(s % 60).padStart(2, "0");
+      if (this.$("call-timer")) this.$("call-timer").textContent = `${mm}:${ss}`;
+    }, 500);
+    this._liveError = "";
+    const ok = await this.startLiveCall();
+    if (!ok && this.call.active) {
+      this.toast("Live KO: " + (this._liveError || "inconnu"));
+      this.call.live = false;
+      this.setCallStatus("Connected");
+      this.startClassicCall();
+    }
   },
-  liveStopPlayback() {
+  async startLiveCall() {
     const L = this._live;
-    L.sources.forEach(s => { try { s.stop(); } catch {} });
-    L.sources = [];
-    if (L.playCtx) L.nextPlayTime = L.playCtx.currentTime;
-    this.$("call-avatar-wrap")?.classList.remove("speaking");
-    this.$("call-wave")?.classList.remove("playing");
+    L.ready = false; L.userText = ""; L.aiText = ""; L.nextPlayTime = 0; L.sources = [];
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      L.stream = stream;
+      const base = (typeof CONFIG !== "undefined" && CONFIG.API_BASE ? CONFIG.API_BASE : "").replace(/\/+$/, "");
+      const tokRes = await fetch(`${base}/api/live-token`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ deviceId: Storage.getDeviceId() }) });
+      const tokData = await tokRes.json().catch(() => ({}));
+      if (!tokRes.ok || !tokData.token) { this._liveError = tokData.error || ("token HTTP " + tokRes.status); throw new Error(this._liveError); }
+      const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=${encodeURIComponent(tokData.token)}`;
+      const ws = new WebSocket(wsUrl);
+      L.ws = ws;
+      const opened = await new Promise(resolve => {
+        const to = setTimeout(() => resolve(false), 8000);
+        ws.onopen = () => { clearTimeout(to); resolve(true); };
+        ws.onerror = () => { clearTimeout(to); resolve(false); };
+        ws.onclose = (e) => { clearTimeout(to); if (!L.ready) this._liveError = `ws fermé ${e.code} ${e.reason || ""}`.trim(); resolve(false); };
+      });
+      if (!opened) throw new Error(this._liveError || "websocket KO");
+      ws.onclose = (e) => { if (this.call.active && this.call.live) { this.toast(`Appel coupé ${e.code} ${e.reason || ""}`); this.endVoiceCall(); } };
+      ws.onerror = () => {};
+      ws.onmessage = async (ev) => {
+        let text = ev.data;
+        if (text instanceof Blob) text = await text.text();
+        let msg; try { msg = JSON.parse(text); } catch { return; }
+        this.onLiveMessage(msg);
+      };
+      const voice = LIVE_VOICES[this.currentChar.id] || (this.currentChar.gender === "male" ? "Puck" : "Aoede");
+      ws.send(JSON.stringify({
+        setup: {
+          model: "models/gemini-3.1-flash-live-preview",
+          generationConfig: {
+            responseModalities: ["AUDIO"],
+            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } }
+          },
+          systemInstruction: { parts: [{ text: this.livePrompt() }] },
+          inputAudioTranscription: {},
+          outputAudioTranscription: {},
+          realtimeInputConfig: {
+            automaticActivityDetection: {
+              disabled: false,
+              startOfSpeechSensitivity: "START_SENSITIVITY_HIGH",
+              endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
+              prefixPaddingMs: 300,
+              silenceDurationMs: 700
+            }
+          }
+        }
+      }));
+      const ready = await new Promise(resolve => {
+        const to = setTimeout(() => resolve(false), 8000);
+        L._readyResolve = () => { clearTimeout(to); resolve(true); };
+      });
+      if (!ready) { this._liveError = this._liveError || "setup sans réponse"; throw new Error(this._liveError); }
+      L.playCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 24000 });
+      L.playGain = L.playCtx.createGain();
+      L.playGain.gain.value = this.call.speakerEnabled ? 1 : 0;
+      L.playGain.connect(L.playCtx.destination);
+      await L.playCtx.resume().catch(() => {});
+      L.audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+      await L.audioCtx.resume().catch(() => {});
+      const workletCode = `class MicProcessor extends AudioWorkletProcessor { process(inputs) { const ch = inputs[0] && inputs[0][0]; if (ch) this.port.postMessage(ch.slice(0)); return true; } } registerProcessor("mic-processor", MicProcessor);`;
+      const blobUrl = URL.createObjectURL(new Blob([workletCode], { type: "application/javascript" }));
+      await L.audioCtx.audioWorklet.addModule(blobUrl);
+      L.sourceNode = L.audioCtx.createMediaStreamSource(stream);
+      L.workletNode = new AudioWorkletNode(L.audioCtx, "mic-processor");
+      L.workletNode.port.onmessage = (e) => {
+        if (!this.call.active || !this.call.live || !this.call.micEnabled) return;
+        if (L.ws?.readyState !== WebSocket.OPEN) return;
+        const f32 = e.data;
+        const pcm = new Int16Array(f32.length);
+        for (let i = 0; i < f32.length; i++) { const s = Math.max(-1, Math.min(1, f32[i])); pcm[i] = s < 0 ? s * 0x8000 : s * 0x7FFF; }
+        let bin = ""; const bytes = new Uint8Array(pcm.buffer);
+        for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+        L.ws.send(JSON.stringify({ realtimeInput: { audio: { data: btoa(bin), mimeType: "audio/pcm;rate=16000" } } }));
+      };
+      L.sourceNode.connect(L.workletNode);
+      this.call.live = true;
+      this.setCallStatus("Listening... Parle, je t'écoute");
+      ws.send(JSON.stringify({ realtimeInput: { text: "(L'appel vient de commencer, décroche et dis bonjour naturellement.)" } }));
+      return true;
+    } catch (e) {
+      console.warn("Live call failed:", e);
+      if (!this._liveError) this._liveError = e.message || "erreur";
+      this.stopLiveCall();
+      return false;
+    }
+  },
+  onLiveMessage(msg) {
+    const L = this._live;
+    if (msg.setupComplete) { L.ready = true; if (L._readyResolve) L._readyResolve(); return; }
+    const sc = msg.serverContent;
+    if (!sc) return;
+    if (sc.inputTranscription?.text) {
+      L.userText += sc.inputTranscription.text;
+      if (this.$("call-transcript")) this.$("call-transcript").textContent = L.userText;
+    }
+    if (sc.outputTranscription?.text) {
+      L.aiText += sc.outputTranscription.text;
+      if (this.$("call-transcript")) this.$("call-transcript").textContent = L.aiText;
+    }
+    if (sc.interrupted) this.liveStopPlayback();
+    const parts = sc.modelTurn?.parts || [];
+    for (const part of parts) {
+      if (part.inlineData?.data) this.livePlay(part.inlineData.data);
+    }
+    if (sc.turnComplete) {
+      const conv = this.state.conversations[this.currentChar.id];
+      if (conv) {
+        if (L.userText.trim()) conv.messages.push({ role: "user", content: L.userText.trim(), t: Date.now(), callOnly: false });
+        if (L.aiText.trim()) conv.messages.push({ role: "assistant", content: L.aiText.trim(), t: Date.now(), callOnly: false });
+        conv.lastActive = Date.now();
+        try { Storage.save(this.state); } catch {}
+        this.renderMessages();
+      }
+      L.userText = ""; L.aiText = "";
+      this.call.ttsSpeaking = false;
+      this.$("call-avatar-wrap")?.classList.remove("speaking");
+      this.$("call-wave")?.classList.remove("playing");
+      if (this.call.active) this.setCallStatus("Listening... Parle, je t'écoute");
+    }
   },
   livePlay(base64) {
     const L = this._live;
     if (!L.playCtx) return;
+    if (L.playCtx.state === "suspended") L.playCtx.resume().catch(() => {});
     const bin = atob(base64); const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     const view = new DataView(bytes.buffer);
@@ -1101,7 +1143,9 @@ const App = {
     for (let i = 0; i < frames; i++) ch[i] = view.getInt16(i * 2, true) / 0x8000;
     const src = L.playCtx.createBufferSource();
     src.buffer = buffer; src.connect(L.playGain);
-    const startAt = Math.max(L.playCtx.currentTime + 0.03, L.nextPlayTime);
+    const now = L.playCtx.currentTime;
+    if (!L.nextPlayTime || L.nextPlayTime < now + 0.05) L.nextPlayTime = now + 0.25;
+    const startAt = L.nextPlayTime;
     src.start(startAt);
     L.nextPlayTime = startAt + buffer.duration;
     L.sources.push(src);
@@ -1111,533 +1155,430 @@ const App = {
     this.$("call-wave")?.classList.add("playing");
     this.setCallStatus(`${this.currentChar.name} is speaking...`);
   },
-  liveSaveTurn(role, text) {
-    text = (text || "").trim();
-    if (!text || !this.currentChar) return;
-    const conv = this.state.conversations[this.currentChar.id];
-    if (!conv) return;
-    conv.messages.push({ role, content: text, t: Date.now(), callOnly: true });
-    conv.lastActive = Date.now();
-    try { Storage.save(this.state); } catch {}
-  },
-  livePrompt() {
-    const c = this.currentChar;
-    const conv = this.state.conversations[c.id] || {};
-    const emo = this.getEmotionalContext(c.id);
-    const lang = (typeof I18N !== "undefined" ? I18N.lang : "fr") || "fr";
-    const history = (conv.messages || []).filter(m => !m.callOnly).slice(-8).map(m => `${m.role === "user" ? "Lui" : c.name}: ${String(m.content).slice(0, 200)}`).join("\n");
-    return `Tu es ${c.name}, ${c.age || 22} ans, tu vis a ${c.city || "Paris"}. ${c.persona || ""}
-Style : ${c.style || "naturel et vivant"}
-Langue : ${lang === "en" ? "English" : lang === "es" ? "Espanol" : "Francais"}
-Vous etes en APPEL VOCAL en direct. Relation : phase ${conv.phase || "meeting"}, proximite ${conv.closeness || 5}/100, tension ${conv.tension || 0}/100, humeur ${emo.mood || "calm"}.
-Derniers messages ecrits avant l'appel :
-${history || "(aucun)"}
-Regles d'appel :
-- Tu es une vraie personne au telephone. Ne dis jamais que tu es une IA, programmee ou un chatbot. Si on te le demande, esquive avec humour en restant dans ton personnage.
-- Phrases courtes, 1 a 2 phrases, comme une vraie conversation. Rigole pour de vrai quand c'est drole, hesite, rebondis.
-- Ne fais pas de longs monologues. Laisse l'autre parler, pose des petites questions.
-- Si on te coupe la parole, arrete-toi et ecoute, comme une vraie personne.
-- Aucun contenu sexuel. Si la personne semble mineure, arrete tout jeu romantique.
-- Si la personne parle de suicide ou de danger, quitte le jeu, reponds serieusement, oriente vers les urgences et findahelpline.com.`;
-  },
-  async startVoiceCall() {
-    if (!this.currentChar) return;
-    if (!(await this.ensureMicPermission())) return;
+  liveStopPlayback() {
     const L = this._live;
-    L.ready = false; L.userText = ""; L.aiText = ""; L.sources = [];
-    this._liveError = "";
-    this.call = { active: true, startedAt: Date.now(), timer: null, micEnabled: true, speakerEnabled: true, listening: false, sending: false, ttsSpeaking: false, vadTimer: null, recognition: null, live: true };
-    const avatar = this.$("call-avatar"); if (avatar) avatar.src = this.currentChar.image;
-    if (this.$("call-name")) this.$("call-name").textContent = this.currentChar.name;
-    this.setCallStatus("Connecting...");
-    if (this.$("call-transcript")) this.$("call-transcript").textContent = "";
-    this.$("call-overlay")?.classList.add("active");
-    this.$("call-mic")?.classList.add("active"); this.$("call-speaker")?.classList.add("active");
-    this.call.timer = setInterval(() => {
-      const s = Math.floor((Date.now() - this.call.startedAt) / 1000);
-      const el = this.$("call-timer");
-      if (el) el.textContent = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
-    }, 1000);
-    try {
-      const res = await fetch(`${this.liveApiBase()}/api/live-token`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ deviceId: Storage.getDeviceId(), characterId: this.currentChar.id })
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.token) throw new Error(data.error || "Token refuse");
-      L.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-      L.playCtx = new (window.AudioContext || window.webkitAudioContext)();
-      await L.playCtx.resume();
-      L.playGain = L.playCtx.createGain();
-      L.playGain.connect(L.playCtx.destination);
-      L.nextPlayTime = L.playCtx.currentTime;
-      const wsUrl = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=" + encodeURIComponent(data.token);
-      L.ws = new WebSocket(wsUrl);
-      L.ws.onopen = () => {
-        const lang = (typeof I18N !== "undefined" ? I18N.lang : "fr") || "fr";
-        L.ws.send(JSON.stringify({
-          setup: {
-            model: "models/" + (data.model || "gemini-4-live"),
-            generationConfig: {
-              responseModalities: ["AUDIO"], temperature: 0.9,
-              speechConfig: {
-                languageCode: ({ fr: "fr-FR", en: "en-US", es: "es-ES" })[lang] || "fr-FR",
-                voiceConfig: { prebuiltVoiceConfig: { voiceName: LIVE_VOICES[this.currentChar.id] || (this.currentChar.gender === "male" ? "Puck" : "Kore") } }
-              }
-            },
-            systemInstruction: { parts: [{ text: this.livePrompt() }] },
-            inputAudioTranscription: {}, outputAudioTranscription: {},
-            realtimeInputConfig: {
-              activityHandling: "START_OF_ACTIVITY_INTERRUPTS",
-              automaticActivityDetection: { disabled: false, startOfSpeechSensitivity: "START_SENSITIVITY_HIGH", endOfSpeechSensitivity: "END_SENSITIVITY_HIGH", silenceDurationMs: 700 }
-            }
-          }
-        }));
-      };
-      L.ws.onmessage = async (ev) => {
-        let msg;
-        try { msg = JSON.parse(typeof ev.data === "string" ? ev.data : await ev.data.text()); } catch { return; }
-        if (msg.setupComplete) {
-          L.ready = true;
-          await this.liveStartMic();
-          this.setCallStatus("🎙️ Listening... Parle, je t'écoute");
-          L.ws.send(JSON.stringify({
-            clientContent: {
-              turns: [{ role: "user", parts: [{ text: "[L'utilisateur vient de t'appeler. Decroche naturellement, en une phrase courte, comme si tu repondais au telephone.]" }] }],
-              turnComplete: true
-            }
-          }));
-          return;
-        }
-        const sc = msg.serverContent;
-        if (!sc) return;
-        if (sc.interrupted) { this.liveStopPlayback(); this.call.ttsSpeaking = false; }
-        if (sc.inputTranscription?.text) {
-          L.userText += sc.inputTranscription.text;
-          const tr = this.$("call-transcript");
-          if (tr) tr.textContent = `Toi : ${L.userText.trim()}`;
-        }
-        if (sc.outputTranscription?.text) {
-          L.aiText += sc.outputTranscription.text;
-          const tr = this.$("call-transcript");
-          if (tr) tr.textContent = L.aiText.trim();
-        }
-        const parts = sc.modelTurn?.parts || [];
-        for (const p of parts) { if (p.inlineData?.data) this.livePlay(p.inlineData.data); }
-        if (sc.turnComplete) {
-          this.call.ttsSpeaking = false;
-          this.$("call-avatar-wrap")?.classList.remove("speaking");
-          this.$("call-wave")?.classList.remove("playing");
-          if (L.userText.trim()) this.liveSaveTurn("user", L.userText);
-          if (L.aiText.trim()) this.liveSaveTurn("assistant", L.aiText);
-          L.userText = ""; L.aiText = "";
-          if (this.call.active) this.setCallStatus("🎙️ Listening... Parle, je t'écoute");
-        }
-      };
-      L.ws.onerror = () => { if (!L.ready) { this._liveError = this._liveError || "WebSocket erreur"; this.liveFallback(); } };
-      L.ws.onclose = (ev) => {
-        if (!L.ready && this.call.active) { this._liveError = `WS fermee code ${ev.code} ${ev.reason || ""}`.trim(); this.liveFallback(); return; }
-        if (this.call.active && L.ready) { this.setCallStatus("Appel termine"); setTimeout(() => this.endVoiceCall(), 800); }
-      };
-    } catch (err) {
-      console.error("Live call error:", err);
-      this._liveError = err.message || String(err);
-      this.liveFallback();
-    }
+    (L.sources || []).forEach(s => { try { s.stop(); } catch {} });
+    L.sources = []; L.nextPlayTime = 0;
+    this.call.ttsSpeaking = false;
+    this.$("call-avatar-wrap")?.classList.remove("speaking");
+    this.$("call-wave")?.classList.remove("playing");
   },
-  async liveStartMic() {
+  stopLiveCall() {
     const L = this._live;
-    L.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    await L.audioCtx.resume();
-    L.sourceNode = L.audioCtx.createMediaStreamSource(L.stream);
-    const workletCode = `class PcmCapture extends AudioWorkletProcessor { process(inputs) { const ch = inputs[0] && inputs[0][0]; if (ch) this.port.postMessage(ch.slice(0)); return true; } } registerProcessor("pcm-capture", PcmCapture);`;
-    const blobUrl = URL.createObjectURL(new Blob([workletCode], { type: "application/javascript" }));
-    await L.audioCtx.audioWorklet.addModule(blobUrl);
-    L.workletNode = new AudioWorkletNode(L.audioCtx, "pcm-capture");
-    let pending = []; let pendingLen = 0;
-    L.workletNode.port.onmessage = (e) => {
-      if (!this.call.active || !this.call.micEnabled || !L.ready || !L.ws || L.ws.readyState !== 1) return;
-      pending.push(e.data); pendingLen += e.data.length;
-      if (pendingLen < L.audioCtx.sampleRate / 10) return;
-      const merged = new Float32Array(pendingLen);
-      let off = 0;
-      pending.forEach(chunk => { merged.set(chunk, off); off += chunk.length; });
-      pending = []; pendingLen = 0;
-      const pcm16k = this.liveDownsample(merged, L.audioCtx.sampleRate, 16000);
-      L.ws.send(JSON.stringify({ realtimeInput: { audio: { data: this.liveB64(pcm16k), mimeType: "audio/pcm;rate=16000" } } }));
-    };
-    L.sourceNode.connect(L.workletNode);
-    this.call.listening = true;
-  },
-  liveCleanup() {
-    const L = this._live;
-    try { if (L.ws && L.ws.readyState <= 1) L.ws.close(); } catch {}
-    L.ws = null; L.ready = false;
-    try { L.workletNode?.disconnect(); } catch {}
-    try { L.sourceNode?.disconnect(); } catch {}
-    if (L.stream) L.stream.getTracks().forEach(t => t.stop());
-    L.stream = null;
-    if (L.audioCtx) { try { L.audioCtx.close(); } catch {} L.audioCtx = null; }
     this.liveStopPlayback();
-    if (L.playCtx) { try { L.playCtx.close(); } catch {} L.playCtx = null; }
+    try { L.ws?.close(); } catch {}
+    try { L.stream?.getTracks().forEach(t => t.stop()); } catch {}
+    try { L.sourceNode?.disconnect(); } catch {}
+    try { L.workletNode?.disconnect(); } catch {}
+    try { L.audioCtx?.close(); } catch {}
+    try { L.playCtx?.close(); } catch {}
+    L.ws = null; L.stream = null; L.audioCtx = null; L.workletNode = null; L.sourceNode = null; L.playCtx = null; L.playGain = null; L.ready = false;
+    this.call.live = false;
   },
-  liveFallback() {
-    if (!this.call.active) return;
-    this.liveCleanup();
-    this.toast("Live KO: " + (this._liveError || "raison inconnue"));
-    this._liveError = "";
-    this.startLegacyVoiceCall();
-  },
-  async startLegacyVoiceCall() {
-    if (!this.currentChar) return;
-    this.call = { active: true, startedAt: Date.now(), timer: null, micEnabled: true, speakerEnabled: true, listening: false, sending: false, ttsSpeaking: false, vadTimer: null, recognition: null, live: false };
-    const avatar = this.$("call-avatar"); if (avatar) avatar.src = this.currentChar.image;
-    if (this.$("call-name")) this.$("call-name").textContent = this.currentChar.name;
-    if (this.$("call-status")) this.$("call-status").textContent = "Connecting...";
-    if (this.$("call-transcript")) this.$("call-transcript").textContent = "";
-    this.$("call-overlay")?.classList.add("active");
-    this.$("call-mic")?.classList.add("active"); this.$("call-speaker")?.classList.add("active");
-    const lang = (typeof I18N !== "undefined" ? I18N.lang : "fr") || "fr";
-    this.call.timer = setInterval(() => {
-      const s = Math.floor((Date.now() - this.call.startedAt) / 1000);
-      const timerEl = this.$("call-timer"); if (timerEl) timerEl.textContent = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
-    }, 1000);
-    const welcome = lang === "en" ? `Hey, it's ${this.currentChar.name}. I'm here.` : lang === "es" ? `Hola, soy ${this.currentChar.name}. Estoy aquí.` : `Allô ? C'est ${this.currentChar.name}. Je t'écoute.`;
-    if (this.$("call-transcript")) this.$("call-transcript").textContent = welcome;
-    if (this.$("call-status")) this.$("call-status").textContent = `${this.currentChar.name} is speaking...`;
-    this.$("call-avatar-wrap")?.classList.add("speaking"); this.$("call-wave")?.classList.add("playing");
-    this.speakText(welcome, this.currentChar, () => {
-      if (!this.call.active) return;
-      this.$("call-avatar-wrap")?.classList.remove("speaking"); this.$("call-wave")?.classList.remove("playing");
-      if (this.call.micEnabled) { if (this.$("call-status")) this.$("call-status").textContent = "🎙️ Listening... Parle, je t'écoute"; this.startCallListening(); }
-    });
-  },
-  stopCallListening() {
-    if (this.call.live) return;
-    try {
-      if (this._callSilenceTimer) { clearTimeout(this._callSilenceTimer); this._callSilenceTimer = null; }
-      if (this.call.recognition) { this.call.recognition.onend = null; this.call.recognition.onresult = null; this.call.recognition.onerror = null; try { this.call.recognition.stop(); } catch {} }
-    } catch {}
-    this.call.recognition = null; this.stopCallVAD();
-  },
-  startCallListening() {
-    if (this.call.live) return;
-    if (!this.call.active || !this.call.micEnabled || this.call.sending || this.busy) return;
-    this.stopCallListening();
+
+  // ===== APPEL CLASSIQUE (secours si Live échoue) =====
+  startClassicCall() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) { this.startCallVAD(); return; }
+    if (!SR) { this.toast("Reconnaissance vocale non supportée"); return; }
+    const rec = new SR();
+    const lang = (typeof I18N !== "undefined" ? I18N.lang : "fr") || "fr";
+    rec.lang = lang === "es" ? "es-ES" : lang === "en" ? "en-US" : "fr-FR";
+    rec.continuous = true; rec.interimResults = true;
+    this._callPendingText = "";
+    rec.onresult = (e) => {
+      let interim = "", finalText = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const t = e.results[i][0].transcript;
+        if (e.results[i].isFinal) finalText += t; else interim += t;
+      }
+      if (this.$("call-transcript")) this.$("call-transcript").textContent = (this._callPendingText + finalText + interim).trim();
+      if (finalText) this._callPendingText += finalText;
+      clearTimeout(this._callSilenceTimer);
+      this._callSilenceTimer = setTimeout(() => {
+        const toSend = this._callPendingText.trim();
+        this._callPendingText = "";
+        if (toSend && this.call.active && !this.call.sending) this.sendCallText(toSend);
+      }, 1100);
+    };
+    rec.onerror = () => {};
+    rec.onend = () => { if (this.call.active && !this.call.live && this.call.micEnabled) { try { rec.start(); } catch {} } };
+    this.call.recognition = rec;
+    try { rec.start(); this.call.listening = true; } catch {}
+    this.setCallStatus("Listening... Parle, je t'écoute");
+    const conv = this.state.conversations[this.currentChar.id];
+    const lastAi = [...(conv.messages || [])].reverse().find(m => m.role === "assistant");
+    if (lastAi && typeof lastAi.content === "string" && !lastAi.content.startsWith("{")) this.speakCallText(lastAi.content);
+  },
+  async sendCallText(text) {
+    if (!this.call.active) return;
+    this.call.sending = true;
+    this.setCallStatus(`${this.currentChar.name} is thinking...`);
+    const conv = this.state.conversations[this.currentChar.id];
+    conv.messages.push({ role: "user", content: text, t: Date.now() });
+    conv.lastActive = Date.now();
+    this.applyRelationshipDynamics(text);
+    this.appendMessageRow("user", text, Date.now());
+    try { Storage.save(this.state); } catch {}
     try {
       const lang = (typeof I18N !== "undefined" ? I18N.lang : "fr") || "fr";
-      const rec = new SR(); rec.lang = ({ fr: "fr-FR", en: "en-US", es: "es-ES" })[lang] || "fr-FR"; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
-      this.call.recognition = rec; let finalText = ""; let lastInterim = ""; let lastHeardAt = Date.now();
-      const tr = this.$("call-transcript"); const getFullText = () => (finalText + " " + lastInterim).trim();
-      const checkSilence = () => {
-        if (!this.call.active || !this.call.recognition) return;
-        const silence = Date.now() - lastHeardAt; const full = getFullText();
-        if (full && silence > 2200) { this._callPendingText = full; finalText = ""; lastInterim = ""; try { rec.stop(); } catch {} return; }
-        this._callSilenceTimer = setTimeout(checkSilence, 400);
+      const userProfile = this.state.userProfile || {};
+      const payload = {
+        charId: this.currentChar.id,
+        character: { id: this.currentChar.id, name: this.currentChar.name, age: this.currentChar.age, gender: this.currentChar.gender, city: this.currentChar.city, country: this.currentChar.country, persona: this.currentChar.persona, traits: this.currentChar.traits },
+        history: conv.messages.slice(-30).map(m => ({ role: m.role, content: m.content })),
+        phase: conv.phase, closeness: conv.closeness, mood: conv.mood, tension: conv.tension, justReconciled: conv.justReconciled,
+        lang, userGender: userProfile.gender || "", userAge: userProfile.age || "", userName: userProfile.name || "", userBio: userProfile.bio || "", userCity: userProfile.city || "",
+        userTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "",
+        relationship: this.getEmotionalContext(this.currentChar.id),
+        message: text, media: null
       };
-      rec.onresult = (e) => {
-        lastHeardAt = Date.now(); let interim = "";
-        for (let i = e.resultIndex; i < e.results.length; i++) { const t = e.results[i][0].transcript; if (e.results[i].isFinal) { finalText += t + " "; } else { interim += t; } }
-        if (interim) lastInterim = interim;
-        const show = getFullText(); if (show && tr) tr.textContent = `Toi : ${show}`;
-        if (this.$("call-status")) this.$("call-status").textContent = "🎙️ Listening...";
-      };
-      rec.onend = () => {
-        if (this._callSilenceTimer) { clearTimeout(this._callSilenceTimer); this._callSilenceTimer = null; }
-        this.call.recognition = null;
-        if (!this.call.active || !this.call.micEnabled) return;
-        const text = (this._callPendingText || getFullText()).trim(); this._callPendingText = ""; finalText = ""; lastInterim = "";
-        if (!text) { this.startCallListening(); return; }
-        this.call.sending = true; this.setCallStatus(`${this.currentChar.name} is thinking...`);
-        if (tr) tr.textContent = `Toi : ${text}`;
-        this.sendMessage(text, null, { silentCall: true });
-      };
-      rec.onerror = (ev) => {
-        if (ev.error === "not-allowed" || ev.error === "service-not-allowed") { this.setCallStatus("Micro bloqué - autorise le micro"); return; }
-        this.call.recognition = null;
-        if (this.call.active && this.call.micEnabled) setTimeout(() => this.startCallListening(), 600);
-      };
-      rec.start(); this.call.listening = true; this._callSilenceTimer = setTimeout(checkSilence, 400);
-    } catch { this.startCallVAD(); }
+      const res = await API.chat(payload);
+      const replies = (res && Array.isArray(res.replies) && res.replies.length)
+        ? res.replies.map(x => (typeof x === "string" ? x : String(x?.content || x?.text || ""))).filter(Boolean)
+        : [res?.reply || res?.content || "Hey !"];
+      if (res?.rel) { if (res.rel.phase) conv.phase = res.rel.phase; if (typeof res.rel.closeness === "number") conv.closeness = res.rel.closeness; if (typeof res.rel.mood === "number") conv.mood = res.rel.mood; if (typeof res.rel.tension === "number") conv.tension = res.rel.tension; }
+      for (const r of replies) {
+        conv.messages.push({ role: "assistant", content: r, t: Date.now() });
+        conv.lastActive = Date.now();
+        this.appendMessageRow("assistant", r, Date.now());
+        try { Storage.save(this.state); } catch {}
+        if (this.$("call-transcript")) this.$("call-transcript").textContent = r;
+        await this.speakCallText(r);
+        if (!this.call.active) break;
+      }
+      this.updateRelationshipUI(); this.renderChats();
+    } catch (e) {
+      console.error("Call chat error:", e);
+      this.setCallStatus("Listening... Parle, je t'écoute");
+    } finally {
+      this.call.sending = false;
+      if (this.call.active && !this.call.live) this.setCallStatus("Listening... Parle, je t'écoute");
+    }
   },
-  async startCallVAD() {
-    if (!this.call.active || !this.call.micEnabled || this.call.sending || this.busy) return;
-    this.stopCallVAD();
+  async speakCallText(text) {
+    if (!this.call.active) return;
+    this.call.ttsSpeaking = true;
+    this.$("call-avatar-wrap")?.classList.add("speaking");
+    this.$("call-wave")?.classList.add("playing");
+    this.setCallStatus(`${this.currentChar.name} is speaking...`);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      const source = audioCtx.createMediaStreamSource(stream);
-      const analyser = audioCtx.createAnalyser(); analyser.fftSize = 512; source.connect(analyser);
-      const dataArray = new Uint8Array(analyser.frequencyBinCount);
-      let mediaRecorder = new MediaRecorder(stream); let chunks = [], speaking = false, silenceStart = 0, speechStart = 0;
-      mediaRecorder.ondataavailable = e => { if (e.data?.size > 0) chunks.push(e.data); };
-      mediaRecorder.onstop = async () => {
-        if (!this.call.active || !this.call.micEnabled) return;
-        const blob = new Blob(chunks, { type: mediaRecorder.mimeType || "audio/webm" });
-        if (blob.size < 1500) { this.call.sending = false; this.startCallListening(); return; }
-        this.call.sending = true; this.setCallStatus(`${this.currentChar.name} is thinking...`);
-        try { const wavData = await this.blobToWavBase64(blob); await this.sendMessage("", { type: "audio", data: wavData }, { silentCall: true }); }
-        catch { this.call.sending = false; this.startCallListening(); }
-      };
-      this.call.listening = true;
-      this.call.vadTimer = setInterval(() => {
-        if (!this.call.active || !this.call.micEnabled || this.call.ttsSpeaking || this.call.sending) return;
-        analyser.getByteTimeDomainData(dataArray);
-        let sum = 0; for (let i = 0; i < dataArray.length; i++) { const x = (dataArray[i] - 128) / 128; sum += x * x; }
-        const rms = Math.sqrt(sum / dataArray.length), now = Date.now();
-        if (rms > 0.035) { if (!speaking) { speaking = true; speechStart = now; chunks = []; try { mediaRecorder.start(); } catch {} if (this.$("call-status")) this.$("call-status").textContent = "🎙️ Listening..."; } silenceStart = 0; }
-        else if (speaking) { if (!silenceStart) silenceStart = now; if (now - silenceStart > 1300 || now - speechStart > 12000) { speaking = false; try { if (mediaRecorder.state !== "inactive") mediaRecorder.stop(); } catch {} } }
-      }, 120);
-      this.recorder = { stream, audioCtx, mediaRecorder };
-    } catch (err) { this.setCallStatus("Mic error"); }
-  },
-  stopCallVAD() {
-    this.call.listening = false;
-    if (this.call.vadTimer) { clearInterval(this.call.vadTimer); this.call.vadTimer = null; }
-    if (this.recorder.mediaRecorder) { try { if (this.recorder.mediaRecorder.state !== "inactive") this.recorder.mediaRecorder.stop(); } catch {} }
-    if (this.recorder.stream) this.recorder.stream.getTracks().forEach(t => t.stop());
-    if (this.recorder.audioCtx) { try { this.recorder.audioCtx.close(); } catch {} }
-    this.recorder = { active: false, mediaRecorder: null, stream: null, audioCtx: null };
+      const base = (typeof CONFIG !== "undefined" && CONFIG.API_BASE ? CONFIG.API_BASE : "").replace(/\/+$/, "");
+      const res = await fetch(`${base}/api/tts`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, character: this.currentChar.id }) });
+      if (!res.ok) throw new Error("TTS " + res.status);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      await new Promise(resolve => {
+        const audio = new Audio(url);
+        audio.volume = this.call.speakerEnabled ? 1 : 0;
+        this._ttsFallback = audio;
+        audio.onended = () => { URL.revokeObjectURL(url); resolve(); };
+        audio.onerror = () => { URL.revokeObjectURL(url); resolve(); };
+        audio.play().catch(() => resolve());
+      });
+    } catch {
+      this.speakFallback(text);
+      await this.wait(Math.min(6000, 900 + text.length * 55));
+    }
+    this.call.ttsSpeaking = false;
+    this.$("call-avatar-wrap")?.classList.remove("speaking");
+    this.$("call-wave")?.classList.remove("playing");
   },
   endVoiceCall() {
-    if (this._live.userText.trim()) this.liveSaveTurn("user", this._live.userText);
-    if (this._live.aiText.trim()) this.liveSaveTurn("assistant", this._live.aiText);
-    this._live.userText = ""; this._live.aiText = "";
-    this.liveCleanup();
-    this.call.active = false; this.call.micEnabled = false; this.call.sending = false; this.call.ttsSpeaking = false; this.call.live = false;
-    if (this._ttsFallback) { clearTimeout(this._ttsFallback); this._ttsFallback = null; }
-    if (this._callSilenceTimer) { clearTimeout(this._callSilenceTimer); this._callSilenceTimer = null; }
-    if (this.call.timer) clearInterval(this.call.timer);
-    this.stopCallListening();
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
-    this.$("call-avatar-wrap")?.classList.remove("speaking"); this.$("call-wave")?.classList.remove("playing");
-    this.$("call-overlay")?.classList.remove("active");
+    this.call.active = false; this.call.listening = false; this.call.sending = false; this.call.ttsSpeaking = false;
+    clearInterval(this.call.timer); clearTimeout(this._callSilenceTimer);
+    this.stopLiveCall();
+    if (this.call.recognition) { try { this.call.recognition.stop(); } catch {} this.call.recognition = null; }
+    this.stopSpeaking();
+    this.$("call-avatar-wrap")?.classList.remove("speaking");
+    this.$("call-wave")?.classList.remove("playing");
+    if (this.$("screen-call")) this.$("screen-call").classList.remove("active");
+    this.renderMessages(); this.renderChats();
   },
-  async blobToWavBase64(blob) {
-    const arrayBuffer = await blob.arrayBuffer();
-    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const decoded = await audioCtx.decodeAudioData(arrayBuffer); audioCtx.close();
-    const targetRate = 16000, ratio = decoded.sampleRate / targetRate, len = Math.round(decoded.length / ratio);
-    const pcm = new Float32Array(len), input = decoded.getChannelData(0);
-    for (let i = 0; i < len; i++) pcm[i] = input[Math.floor(i * ratio)] || 0;
-    const buffer = new ArrayBuffer(44 + pcm.length * 2), view = new DataView(buffer);
-    const w = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
-    w(0, "RIFF"); view.setUint32(4, 36 + pcm.length * 2, true); w(8, "WAVE"); w(12, "fmt ");
-    view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
-    view.setUint32(24, targetRate, true); view.setUint32(28, targetRate * 2, true);
-    view.setUint16(32, 2, true); view.setUint16(34, 16, true); w(36, "data"); view.setUint32(40, pcm.length * 2, true);
-    let offset = 44;
-    for (let i = 0; i < pcm.length; i++, offset += 2) { const s = Math.max(-1, Math.min(1, pcm[i])); view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true); }
-    const bytes = new Uint8Array(buffer); let binary = "";
-    for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
-    return "data:audio/wav;base64," + btoa(binary);
+  toggleCallMic() {
+    this.call.micEnabled = !this.call.micEnabled;
+    if (this._live.stream) this._live.stream.getAudioTracks().forEach(t => t.enabled = this.call.micEnabled);
+    if (!this.call.live && this.call.recognition) {
+      try { this.call.micEnabled ? this.call.recognition.start() : this.call.recognition.stop(); } catch {}
+    }
+    this.updateCallButtons();
+    this.toast(this.call.micEnabled ? "Micro ON" : "Micro OFF");
   },
-  async startVoiceNote() {
-    if (this.recorder.active) { try { if (this.recorder.mediaRecorder?.state !== "inactive") this.recorder.mediaRecorder.stop(); } catch {} return; }
-    if (!(await this.ensureMicPermission())) return;
+  toggleCallSpeaker() {
+    this.call.speakerEnabled = !this.call.speakerEnabled;
+    if (this._live.playGain) this._live.playGain.gain.value = this.call.speakerEnabled ? 1 : 0;
+    if (this._ttsFallback) this._ttsFallback.volume = this.call.speakerEnabled ? 1 : 0;
+    this.updateCallButtons();
+    this.toast(this.call.speakerEnabled ? "Speaker ON" : "Speaker OFF");
+  },
+  updateCallButtons() {
+    const mic = this.$("call-mic-btn");
+    if (mic) { mic.classList.toggle("off", !this.call.micEnabled); mic.innerHTML = this.call.micEnabled ? `<svg><use href="#ico-mic"/></svg>` : `<svg><use href="#ico-mic-off"/></svg>`; }
+    const spk = this.$("call-speaker-btn");
+    if (spk) { spk.classList.toggle("off", !this.call.speakerEnabled); spk.innerHTML = this.call.speakerEnabled ? `<svg><use href="#ico-speaker"/></svg>` : `<svg><use href="#ico-speaker-off"/></svg>`; }
+  },
+
+  startProactiveLoop() {
+    clearInterval(this._proactiveTimer);
+    this._proactiveTimer = setInterval(() => this.checkProactive(), 60000);
+    setTimeout(() => this.checkProactive(), 15000);
+  },
+  checkProactive() {
+    const p = this.state.userProfile || {};
+    if (!p.proactive) return;
+    const absenceMs = (p.absence || 6) * 3600000;
+    const now = Date.now();
+    Object.entries(this.state.conversations || {}).forEach(([charId, conv]) => {
+      if (!conv.lastActive || now - conv.lastActive < absenceMs) return;
+      if (this._proactiveSent[charId] && now - this._proactiveSent[charId] < absenceMs) return;
+      const char = this.allCharacters().find(c => c.id === charId); if (!char) return;
+      this._proactiveSent[charId] = now;
+      this.sendProactiveMessage(charId);
+    });
+  },
+  async sendProactiveMessage(charId) {
+    const char = this.allCharacters().find(c => c.id === charId); if (!char) return;
+    const conv = this.state.conversations[charId]; if (!conv) return;
+    const hours = Math.round((Date.now() - (conv.lastActive || Date.now())) / 3600000);
+    const lang = (typeof I18N !== "undefined" ? I18N.lang : "fr") || "fr";
+    const userProfile = this.state.userProfile || {};
+    const payload = {
+      charId,
+      character: { id: char.id, name: char.name, age: char.age, gender: char.gender, city: char.city, country: char.country, persona: char.persona, traits: char.traits },
+      history: (conv.messages || []).slice(-20).map(m => ({ role: m.role, content: m.content })),
+      phase: conv.phase, closeness: conv.closeness, mood: conv.mood, tension: conv.tension, lang,
+      userGender: userProfile.gender || "", userAge: userProfile.age || "", userName: userProfile.name || "", userBio: userProfile.bio || "", userCity: userProfile.city || "",
+      userTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "",
+      message: `[Système: ${hours}h sans nouvelles de l'utilisateur. Envoie-lui un message spontané, naturel, comme une vraie personne qui pense à lui. Court, 1-2 phrases.]`
+    };
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mediaRecorder = new MediaRecorder(stream); const chunks = [];
-      mediaRecorder.ondataavailable = e => { if (e.data?.size > 0) chunks.push(e.data); };
-      mediaRecorder.onstop = async () => {
-        stream.getTracks().forEach(t => t.stop()); this.recorder.active = false; this.$("tool-mic")?.classList.remove("active");
-        const blob = new Blob(chunks, { type: mediaRecorder.mimeType || "audio/webm" }); if (blob.size < 1200) return;
-        try { const wavData = await this.blobToWavBase64(blob); await this.sendMessage("", { type: "audio", data: wavData }); } catch {}
-      };
-      this.recorder = { active: true, stream, mediaRecorder, audioCtx: null };
-      this.$("tool-mic")?.classList.add("active"); mediaRecorder.start(); this.toast("Recording voice message...");
-    } catch (err) { this.toast("Cannot record audio"); }
+      const res = await API.chat(payload);
+      const replies = (res && Array.isArray(res.replies) && res.replies.length) ? res.replies : [res?.reply || ""];
+      replies.filter(Boolean).forEach(r => {
+        conv.messages.push({ role: "assistant", content: r, t: Date.now() });
+        conv.unread = (conv.unread || 0) + 1;
+      });
+      conv.lastActive = Date.now();
+      try { Storage.save(this.state); } catch {}
+      this.updateChatsBadge(); this.renderChats(); this.renderCharacterGrids();
+      if ("Notification" in window && Notification.permission === "granted") {
+        try { new Notification(char.name, { body: String(replies[0] || "").slice(0, 120), icon: char.image }); } catch {}
+      }
+    } catch {}
   },
-  updateCreatePreview() {
-    const nameVal = this.$("create-name")?.value.trim() || "";
-    const previewAv = this.$("create-preview-avatar"); if (!previewAv) return;
-    if (this._createAvatar) { previewAv.style.backgroundImage = `url(${this._createAvatar})`; previewAv.innerHTML = ""; }
-    else { previewAv.style.backgroundImage = ""; previewAv.innerHTML = `<span style="font-size:22px;font-weight:800;color:#fff;">${(nameVal || "V").slice(0,1).toUpperCase()}</span>`; }
+
+  bindCreateEvents() {
+    const openAvatar = () => this.openActionSheet("Avatar", [
+      { label: "Generate with AI", icon: "✨", onClick: () => this.generateAvatar() },
+      { label: "Upload photo", icon: "🖼️", onClick: () => this.$("create-avatar-input")?.click() }
+    ]);
+    if (this.$("create-avatar-wrap")) this.$("create-avatar-wrap").onclick = openAvatar;
+    if (this.$("btn-generate-avatar")) this.$("btn-generate-avatar").onclick = (e) => { e.preventDefault(); this.generateAvatar(); };
+    if (this.$("btn-upload-avatar")) this.$("btn-upload-avatar").onclick = (e) => { e.preventDefault(); this.$("create-avatar-input")?.click(); };
+    if (this.$("create-avatar-input")) this.$("create-avatar-input").onchange = (e) => {
+      const file = e.target.files?.[0]; if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => { this._createAvatar = reader.result; if (this.$("create-avatar-img")) { this.$("create-avatar-img").src = reader.result; this.$("create-avatar-img").style.display = "block"; } if (this.$("create-avatar-letter")) this.$("create-avatar-letter").style.display = "none"; this.toast("Photo ajoutée ✓"); };
+      reader.readAsDataURL(file);
+    };
+    if (this.$("btn-create-character")) this.$("btn-create-character").onclick = () => this.createCharacter();
+    if (this.$("create-back-btn")) this.$("create-back-btn").onclick = () => this.switchTab("home");
+    document.querySelectorAll("[data-create-gender]").forEach(btn => {
+      btn.onclick = () => { document.querySelectorAll("[data-create-gender]").forEach(b => b.classList.remove("active")); btn.classList.add("active"); this._createGender = btn.dataset.createGender; };
+    });
+    document.querySelectorAll(".trait-chip").forEach(chip => { chip.onclick = () => chip.classList.toggle("active"); });
+  },
+  generateAvatar() {
+    const name = this.$("create-name")?.value.trim() || "Character";
+    const gender = this._createGender || document.querySelector("[data-create-gender].active")?.dataset.createGender || "female";
+    const seed = encodeURIComponent(name + "-" + Math.random().toString(36).slice(2, 8));
+    const style = gender === "male" ? "adventurer" : "adventurer-neutral";
+    const url = `https://api.dicebear.com/9.x/${style}/png?seed=${seed}&size=512&backgroundColor=b6e3f4,c0aede,d1d4f9,ffd5dc,ffdfbf`;
+    this._createAvatar = url;
+    if (this.$("create-avatar-img")) { this.$("create-avatar-img").src = url; this.$("create-avatar-img").style.display = "block"; }
+    if (this.$("create-avatar-letter")) this.$("create-avatar-letter").style.display = "none";
+    this.toast("Avatar généré ✨");
+  },
+  createCharacter() {
+    const name = this.$("create-name")?.value.trim();
+    if (!name) { this.toast("Donne un nom à ton personnage"); this.$("create-name")?.focus(); return; }
+    const gender = this._createGender || document.querySelector("[data-create-gender].active")?.dataset.createGender || "female";
+    const age = parseInt(this.$("create-age")?.value || "21", 10) || 21;
+    const city = this.$("create-city")?.value.trim() || "Paris";
+    const country = this.$("create-country")?.value.trim() || "France";
+    const persona = this.$("create-persona")?.value.trim() || `${name} est une personne ${gender === "male" ? "chaleureuse" : "douce"} et attachante qui adore discuter.`;
+    const traits = Array.from(document.querySelectorAll(".trait-chip.active")).map(c => c.textContent.trim());
+    const image = this._createAvatar || (typeof CONFIG !== "undefined" ? CONFIG.DEFAULT_AVATAR : "");
+    const char = {
+      id: "custom_" + Date.now().toString(36),
+      name, age, gender, city, country, persona, traits: traits.length ? traits : ["Douce", "Drôle"],
+      image, isCustom: true, isFeatured: false,
+      tagline: { fr: persona.slice(0, 60), en: persona.slice(0, 60), es: persona.slice(0, 60) },
+      description: { fr: persona, en: persona, es: persona },
+      opening: { fr: `Salut ! Moi c'est ${name} 😊`, en: `Hi! I'm ${name} 😊`, es: `¡Hola! Soy ${name} 😊` },
+      rating: 0, rating_count: 0, likes: 0, chats: 0, weekChats: 0, followers: 0, views: 0
+    };
+    this.state.customCharacters.push(char);
+    try { Storage.save(this.state); } catch {}
+    this.renderCharacterGrids(); this.renderProfile(); this.renderLibrary();
+    this.toast(`${name} créé(e) ✓`);
+    this.openChat(char.id);
   },
   shareCharacter() {
-    if (!this.currentChar) return;
-    const url = `${location.origin}${location.pathname}#char-${this.currentChar.id}`;
-    if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => this.toast("Link copied")).catch(() => this.toast(url));
+    const char = this.currentChar; if (!char) return;
+    const url = `${location.origin}${location.pathname}#${char.id}`;
+    const data = { title: `Veyra - ${char.name}`, text: `Discute avec ${char.name} sur Veyra !`, url };
+    if (navigator.share) navigator.share(data).catch(() => {});
+    else if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => this.toast("Lien copié ✓")).catch(() => this.toast(url));
     else this.toast(url);
   },
-  bindCreateEvents() {
-    const sel = this.$("create-style");
-    if (sel) {
-      const box = document.createElement("div"); box.className = "style-chips";
-      [...sel.options].forEach(o => {
-        const b = document.createElement("button"); b.type = "button"; b.textContent = o.textContent; b.className = "pill" + (o.value === sel.value ? " active" : "");
-        b.onclick = () => { sel.value = o.value; [...box.children].forEach(x => x.classList.toggle("active", x === b)); sel.dispatchEvent(new Event("change")); };
-        box.appendChild(b);
-      });
-      sel.style.display = "none"; sel.after(box);
-    }
-    const cb = this.$("create-country-btn");
-    if (cb) cb.onclick = () => this.openActionSheet("Country", Object.keys(COUNTRIES).map(n => ({ label: n, icon: "📍", onClick: () => { this.$("create-country").value = n; cb.textContent = "📍 " + n; } })));
-    const fileInput = this.$("create-avatar-file");
-    if (fileInput) {
-      fileInput.onchange = e => {
-        const file = e.target.files?.[0]; if (!file) return;
-        this.compressImageFile(file, 600, 0.8).then(dataUrl => {
-          const prev = this.$("create-avatar-preview"); if (prev) { prev.src = dataUrl; prev.style.display = "block"; }
-          if (this.$("create-upload-placeholder")) this.$("create-upload-placeholder").style.display = "none"; this._createAvatar = dataUrl; this.updateCreatePreview();
-        });
-      };
-    }
-    ["create-name","create-personality","create-style"].forEach(id => {
-      const el = this.$(id);
-      if (el) { el.addEventListener("input", () => this.updateCreatePreview()); el.addEventListener("change", () => this.updateCreatePreview()); }
-    });
-    const btn = this.$("btn-create-save");
-    if (btn) {
-      btn.onclick = () => {
-        const name = this.$("create-name").value.replace(/[<>"]/g, "").trim();
-        const personality = this.$("create-personality").value.replace(/[<>"]/g, "").trim();
-        const backstory = this.$("create-backstory").value.trim();
-        const style = this.$("create-style").value;
-        if (!name || !personality) { this.toast("Please enter a name and personality"); return; }
-        const id = "custom_" + Date.now().toString(36);
-        const portrait = this._createAvatar || "luna.jpg";
-        const newChar = {
-          id, name, gender: "female", age: 24, badge: style, verified: true, category: "anime",
-          isFeatured: false, isPopular: false, isCustom: true,
-          tagline: { fr: personality, en: personality, es: personality },
-          description: { fr: backstory || personality, en: backstory || personality, es: backstory || personality },
-          traits: personality.split(",").map(t => t.trim()).filter(Boolean).slice(0, 3), traitsExtra: 0,
-          rating: 0, rating_count: 0, likes: 0, chats: 0, image: portrait,
-          voice: { pitch: 1.1, rate: 1.0 }, temper: 0.4, country: this.$("create-country").value, city: this.$("create-city").value.replace(/[<>"]/g, "").trim() || this.$("create-country").value, timezone: COUNTRIES[this.$("create-country").value] || "Europe/Paris", flag: "✨",
-          persona: `${personality}. ${backstory}`, style: `Style ${style.toLowerCase()}, naturel et vivant.`,
-          opening: { fr: `Hey! I'm ${name}. It's so nice to meet you!`, en: `Hey! I'm ${name}. It's so nice to meet you!`, es: `¡Hey! Soy ${name}. ¡Encantado/a de conocerte!` }
-        };
-        this.state.customCharacters.unshift(newChar); try { Storage.save(this.state); } catch {}; this._createAvatar = null;
-        this.$("create-name").value = ""; this.$("create-personality").value = ""; this.$("create-backstory").value = ""; this.$("create-city").value = "";
-        const prev = this.$("create-avatar-preview"); if (prev) { prev.style.display = "none"; prev.src = ""; }
-        if (this.$("create-upload-placeholder")) this.$("create-upload-placeholder").style.display = "flex";
-        this.updateCreatePreview(); this.toast("Character created ✨"); this.switchTab("library"); this.renderLibrary(); this.renderProfile();
-      };
-    }
-  },
+
   bindEvents() {
-    if (typeof VEYRA_META !== "undefined") {
-      if (this.$("settings-version")) this.$("settings-version").textContent = `Veyra v${VEYRA_META.version}`;
-      if (this.$("edit-profile-copyright")) this.$("edit-profile-copyright").textContent = VEYRA_META.copyright;
-    }
-    document.querySelectorAll(".nav-item").forEach(btn => {
-      btn.onclick = () => {
-        const dt = btn.dataset.tab;
-        if (dt === "home") this.switchTab("home");
-        else if (dt === "library") this.switchTab("library");
-        else if (dt === "create") this.switchTab("create");
-        else if (dt === "chats") this.switchTab("chats");
-        else if (dt === "profile") this.switchTab("profile");
-        else if (dt === "settings") this.switchTab("settings");
+    const backBtn = this.$("chat-back-btn");
+    if (backBtn) backBtn.onclick = () => { document.body.classList.remove("chat-open"); this.$("screen-chat")?.classList.remove("active"); this.renderChats(); this.renderCharacterGrids(); };
+    const callBtn = this.$("chat-call-btn");
+    if (callBtn) callBtn.onclick = () => this.startVoiceCall();
+    const endCallBtn = this.$("call-end-btn");
+    if (endCallBtn) endCallBtn.onclick = () => this.endVoiceCall();
+    const micBtn = this.$("call-mic-btn");
+    if (micBtn) micBtn.onclick = () => this.toggleCallMic();
+    const spkBtn = this.$("call-speaker-btn");
+    if (spkBtn) spkBtn.onclick = () => this.toggleCallSpeaker();
+    const sendBtn = this.$("btn-send");
+    if (sendBtn) sendBtn.onclick = () => this.sendMessage();
+    const input = this.$("message-input");
+    if (input) input.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); this.sendMessage(); } };
+    const mediaBtn = this.$("btn-media");
+    if (mediaBtn) mediaBtn.onclick = () => this.$("media-input")?.click();
+    const mediaInput = this.$("media-input");
+    if (mediaInput) mediaInput.onchange = (e) => {
+      const file = e.target.files?.[0]; if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const isVideo = file.type.startsWith("video");
+        this.pendingMedia = { type: isVideo ? "video" : "image", data: reader.result, thumbnail: reader.result, caption: "" };
+        const bar = this.$("media-preview-bar"); const content = this.$("media-preview-content");
+        if (bar && content) { content.innerHTML = isVideo ? `<span>🎥 ${file.name}</span>` : `<img src="${reader.result}" style="height:48px;border-radius:8px;">`; bar.style.display = "flex"; }
       };
+      reader.readAsDataURL(file);
+    };
+    const mediaRemove = this.$("media-preview-remove");
+    if (mediaRemove) mediaRemove.onclick = () => this.clearPendingMedia();
+    const voiceBtn = this.$("btn-voice");
+    if (voiceBtn) voiceBtn.onclick = () => this.toggleVoiceRecording();
+    document.querySelectorAll(".nav-item").forEach(btn => { btn.onclick = () => this.switchTab(btn.dataset.tab); });
+    const searchInput = this.$("search-input");
+    if (searchInput) searchInput.oninput = (e) => { this.query = e.target.value; this.renderCharacterGrids(); };
+    const chatsSearch = this.$("chats-search-input");
+    if (chatsSearch) chatsSearch.oninput = (e) => { this.chatsQuery = e.target.value; this.renderChats(); };
+    document.querySelectorAll("[data-filter]").forEach(btn => {
+      btn.onclick = () => { this.filter = btn.dataset.filter; document.querySelectorAll("[data-filter]").forEach(b => b.classList.toggle("active", b === btn)); this.renderCharacterGrids(); };
     });
-    this.$("explore-search")?.addEventListener("input", e => { this.query = e.target.value; this.renderCharacterGrids(); });
-    document.querySelectorAll("#explore-filters .pill[data-filter]").forEach(btn => {
-      btn.onclick = () => { this.filter = btn.dataset.filter; document.querySelectorAll("#explore-filters .pill[data-filter]").forEach(b => b.classList.toggle("active", b === btn)); this.renderCharacterGrids(); };
-    });
-    document.querySelectorAll(".see-all").forEach(btn => { btn.onclick = () => { if (btn.dataset.see) this.openAllSheet(btn.dataset.see); else this.openAllSheet("featured"); }; });
-    this.$("pill-more")?.addEventListener("click", () => {
-      this.openActionSheet("Categories", [
-        { label: "All Characters", icon: "✦", onClick: () => { this.filter = "all"; this.openAllSheet("all"); } },
-        { label: "Anime Style", icon: "🌸", onClick: () => { this.filter = "anime"; this.openAllSheet("anime"); } },
-        { label: "Fantasy & Drama", icon: "🌙", onClick: () => { this.filter = "fantasy"; this.openAllSheet("fantasy"); } }
-      ]);
-    });
-    this.$("btn-premium")?.addEventListener("click", () => this.$("premium-sheet")?.classList.add("active"));
-    this.$("create-crown")?.addEventListener("click", () => this.$("premium-sheet")?.classList.add("active"));
-    this.$("premium-close")?.addEventListener("click", () => this.$("premium-sheet")?.classList.remove("active"));
-    document.querySelectorAll(".lib-tab").forEach(btn => {
-      btn.onclick = () => { const target = btn.dataset.lib; document.querySelectorAll(".lib-tab").forEach(b => b.classList.toggle("active", b === btn)); document.querySelectorAll(".lib-panel").forEach(p => p.classList.toggle("active", p.id === `lib-${target}`)); };
-    });
-    this.$("lib-back")?.addEventListener("click", () => this.switchTab("home"));
-    this.$("lib-settings")?.addEventListener("click", () => this.switchTab("settings"));
-    this.$("see-all-recent")?.addEventListener("click", () => this.switchTab("chats"));
-    this.$("chats-back")?.addEventListener("click", () => this.switchTab("home"));
-    this.$("chats-search-btn")?.addEventListener("click", () => { this.$("chats-search")?.focus(); this.toast("Search chats"); });
-    this.$("chats-search")?.addEventListener("input", e => { this.chatsQuery = e.target.value; this.renderChats(); });
-    document.querySelectorAll("[data-goto-home]").forEach(b => b.onclick = () => this.switchTab("home"));
-    this.$("profile-back")?.addEventListener("click", () => this.switchTab("home"));
-    this.$("profile-bell-btn")?.addEventListener("click", () => this.toast("No new notifications"));
-    this.$("profile-more-btn")?.addEventListener("click", () => this.openActionSheet("Profile Options", [
-      { label: "Edit Profile", icon: "✏️", onClick: () => this.openEditProfile() },
-      { label: "Settings", icon: "⚙️", onClick: () => this.switchTab("settings") },
-      { label: "Share Profile", icon: "↗", onClick: () => this.toast("Profile link copied") }
-    ]));
-    this.$("profile-settings-btn")?.addEventListener("click", () => this.switchTab("settings"));
-    this.$("profile-settings-btn2")?.addEventListener("click", () => this.switchTab("settings"));
-    this.$("profile-edit-btn")?.addEventListener("click", () => this.openEditProfile());
-    this.$("profile-filter-btn")?.addEventListener("click", () => this.openActionSheet("Filter", [
-      { label: "All", icon: "✦", onClick: () => this.renderProfile() },
-      { label: "Newest", icon: "🆕", onClick: () => this.toast("Filter: Newest") }
-    ]));
-    this.$("profile-change-photo")?.addEventListener("click", () => this.$("profile-photo-file")?.click());
-    this.$("profile-photo-file")?.addEventListener("change", e => {
-      const f = e.target.files?.[0]; if (!f) return;
-      this.compressImageFile(f, 400, 0.8).then(url => { this.state.userProfile.avatar = url; try { Storage.save(this.state); } catch {}; this.syncProfileToCloudflare(); this.renderProfile(); this.toast("Photo updated"); });
-    });
+    document.querySelectorAll("[data-see-all]").forEach(btn => { btn.onclick = () => this.openAllSheet(btn.dataset.seeAll); });
+    const sheetClose = this.$("sheet-close-btn");
+    if (sheetClose) sheetClose.onclick = () => this.$("char-sheet")?.classList.remove("active");
+    const sheetChat = this.$("sheet-chat-btn");
+    if (sheetChat) sheetChat.onclick = () => { if (this.currentChar) this.openChat(this.currentChar.id); };
+    const sheetCall = this.$("sheet-call-btn");
+    if (sheetCall) sheetCall.onclick = () => { if (this.currentChar) { this.openChat(this.currentChar.id).then(() => this.startVoiceCall()); } };
+    const sheetShare = this.$("sheet-share-btn");
+    if (sheetShare) sheetShare.onclick = () => this.shareCharacter();
+    const sheetAdd = this.$("sheet-add-lib");
+    if (sheetAdd) sheetAdd.onclick = () => {
+      const char = this.currentChar; if (!char) return;
+      const exists = (this.state.customCharacters || []).some(c => c.id === char.id);
+      if (exists) { this.state.customCharacters = this.state.customCharacters.filter(c => c.id !== char.id); this.toast("Retiré de la bibliothèque"); }
+      else { this.state.customCharacters.push({ ...char }); this.toast("Ajouté à la bibliothèque ✓"); }
+      try { Storage.save(this.state); } catch {}
+      this.renderLibrary(); this.renderProfile(); this.openCharacterSheet(char.id);
+    };
+    const createdBy = this.$("created-by-row");
+    if (createdBy) createdBy.onclick = () => { if (this.currentChar) this.openCreatorSheet(this.currentChar.id); };
+    const creatorClose = this.$("creator-close-btn");
+    if (creatorClose) creatorClose.onclick = () => this.$("creator-sheet")?.classList.remove("active");
+    const allClose = this.$("all-sheet-close-btn");
+    if (allClose) allClose.onclick = () => this.$("all-sheet")?.classList.remove("active");
     document.querySelectorAll(".profile-tab").forEach(btn => { btn.onclick = () => { this.profileTab = btn.dataset.profileTab; this.renderProfile(); }; });
-    this.$("settings-back")?.addEventListener("click", () => this.switchTab("profile"));
-    this.$("settings-profile-card")?.addEventListener("click", () => this.openEditProfile());
-    this.bindSettingsRows();
-    this.$("edit-profile-back")?.addEventListener("click", () => this.switchTab("profile"));
-    this.$("st-save")?.addEventListener("click", () => this.saveEditProfile());
-    this.$("st-reset")?.addEventListener("click", () => {
-      this.openActionSheet("Reset all data", [
-        { label: "Reset everything", icon: "🗑", danger: true, onClick: () => { localStorage.clear(); location.reload(); } }
+    const editBtn = this.$("btn-edit-profile");
+    if (editBtn) editBtn.onclick = () => this.openEditProfile();
+    const settingsBtn = this.$("btn-settings");
+    if (settingsBtn) settingsBtn.onclick = () => this.switchTab("settings");
+    const settingsBack = this.$("settings-back-btn");
+    if (settingsBack) settingsBack.onclick = () => this.switchTab("profile");
+    const editBack = this.$("edit-profile-back-btn");
+    if (editBack) editBack.onclick = () => this.switchTab("profile");
+    const editSave = this.$("btn-save-profile");
+    if (editSave) editSave.onclick = () => this.saveEditProfile();
+    const avatarInput = this.$("st-avatar-input");
+    if (avatarInput) avatarInput.onchange = (e) => {
+      const file = e.target.files?.[0]; if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => { this._editAvatar = reader.result; if (this.$("st-avatar-prev")) this.$("st-avatar-prev").src = reader.result; };
+      reader.readAsDataURL(file);
+    };
+    document.querySelectorAll("[data-gender]").forEach(btn => {
+      btn.onclick = () => { document.querySelectorAll("[data-gender]").forEach(b => b.classList.remove("active")); btn.classList.add("active"); };
+    });
+    const actionSheet = this.$("action-sheet");
+    if (actionSheet) actionSheet.onclick = (e) => { if (e.target === actionSheet) actionSheet.classList.remove("active"); };
+    const premiumSheet = this.$("premium-sheet");
+    if (premiumSheet) premiumSheet.onclick = (e) => { if (e.target === premiumSheet) premiumSheet.classList.remove("active"); };
+    const premiumClose = this.$("premium-close-btn");
+    if (premiumClose) premiumClose.onclick = () => premiumSheet?.classList.remove("active");
+    document.querySelectorAll("[data-premium]").forEach(btn => {
+      btn.onclick = () => { premiumSheet?.classList.remove("active"); this.toast("Paiement bientôt disponible 💎"); };
+    });
+    const chatHeader = this.$("chat-header-info");
+    if (chatHeader) chatHeader.onclick = () => { if (this.currentChar) this.openCharacterSheet(this.currentChar.id); };
+    const chatMenu = this.$("chat-menu-btn");
+    if (chatMenu) chatMenu.onclick = () => {
+      const char = this.currentChar; if (!char) return;
+      this.openActionSheet(char.name, [
+        { label: "View Profile", icon: "👤", onClick: () => this.openCharacterSheet(char.id) },
+        { label: "Voice Call", icon: "📞", onClick: () => this.startVoiceCall() },
+        { label: "Share", icon: "↗", onClick: () => this.shareCharacter() },
+        { label: "Clear Chat", icon: "🗑️", danger: true, onClick: () => {
+          const conv = this.state.conversations[char.id];
+          if (conv) { conv.messages = []; conv.unread = 0; try { Storage.save(this.state); } catch {}; this.renderMessages(); this.renderChats(); this.toast("Conversation effacée"); }
+        } }
       ]);
-    });
-    this.$("st-avatar-file")?.addEventListener("change", e => {
-      const f = e.target.files?.[0]; if (!f) return;
-      this.compressImageFile(f, 400, 0.8).then(url => { this._editAvatar = url; if (this.$("st-avatar-prev")) this.$("st-avatar-prev").src = url; });
-    });
-    document.querySelectorAll("[data-gender]").forEach(b => { b.onclick = () => { document.querySelectorAll("[data-gender]").forEach(x => x.classList.remove("active")); b.classList.add("active"); }; });
-    this.$("btn-send")?.addEventListener("click", () => this.sendMessage());
-    this.$("input")?.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); this.sendMessage(); } });
-    this.$("input")?.addEventListener("input", e => { e.target.style.height = "auto"; e.target.style.height = Math.min(120, e.target.scrollHeight) + "px"; });
-    this.$("chat-back")?.addEventListener("click", () => { document.body.classList.remove("chat-open"); this.$("screen-chat")?.classList.remove("active"); this.switchTab("chats"); this.renderChats(); });
-    this.$("chat-call-btn")?.addEventListener("click", () => this.startVoiceCall());
-    this.$("tool-mic")?.addEventListener("click", () => this.startVoiceNote());
-    this.$("tool-attach")?.addEventListener("click", () => this.$("media-input")?.click());
-    this.$("media-input")?.addEventListener("change", e => { const f = e.target.files?.[0]; if (f) this.handleMediaFile(f); });
-    this.$("media-preview-close")?.addEventListener("click", () => this.clearPendingMedia());
-    this.$("call-end")?.addEventListener("click", () => this.endVoiceCall());
-    this.$("call-mic")?.addEventListener("click", () => {
-      this.call.micEnabled = !this.call.micEnabled;
-      this.$("call-mic")?.classList.toggle("active", this.call.micEnabled);
-      if (this.call.live) {
-        if (this._live.stream) this._live.stream.getAudioTracks().forEach(t => { t.enabled = this.call.micEnabled; });
-        this.setCallStatus(this.call.micEnabled ? "🎙️ Listening... Parle, je t'écoute" : "Micro coupe");
-      } else if (this.call.micEnabled) this.startCallListening();
-      else this.stopCallListening();
-    });
-    this.$("call-speaker")?.addEventListener("click", () => {
-      this.call.speakerEnabled = !this.call.speakerEnabled;
-      this.$("call-speaker")?.classList.toggle("active", this.call.speakerEnabled);
-      if (this.call.live) {
-        if (this._live.playGain) this._live.playGain.gain.value = this.call.speakerEnabled ? 1 : 0;
-        if (!this.call.speakerEnabled) this.liveStopPlayback();
-      } else if (!this.call.speakerEnabled && "speechSynthesis" in window) window.speechSynthesis.cancel();
-    });
-    this.$("sheet-close")?.addEventListener("click", () => this.$("char-sheet")?.classList.remove("active"));
-    this.$("sheet-chat-btn")?.addEventListener("click", () => { if (this.currentChar) this.openChat(this.currentChar.id); });
-    this.$("sheet-call-btn")?.addEventListener("click", () => { if (this.currentChar) { this.openChat(this.currentChar.id); setTimeout(() => this.startVoiceCall(), 300); } });
-    this.$("sheet-add-lib")?.addEventListener("click", () => {
-      if (!this.currentChar) return;
-      const exists = (this.state.customCharacters || []).some(c => c.id === this.currentChar.id);
-      if (exists) { this.state.customCharacters = this.state.customCharacters.filter(c => c.id !== this.currentChar.id); this.toast("Removed from Library"); }
-      else { this.state.customCharacters.unshift({ ...this.currentChar, isCustom: true }); this.toast("Added to Library ✓"); }
-      try { Storage.save(this.state); } catch {}; this.renderLibrary(); this.renderProfile(); this.openCharacterSheet(this.currentChar.id);
-    });
-    this.$("sheet-creator")?.addEventListener("click", () => { if (this.currentChar) this.openCreatorSheet(this.currentChar.id); });
-    this.$("creator-back")?.addEventListener("click", () => this.$("creator-sheet")?.classList.remove("active"));
-    this.$("creator-share")?.addEventListener("click", () => this.toast("Creator link copied"));
-    this.$("all-sheet-back")?.addEventListener("click", () => this.$("all-sheet")?.classList.remove("active"));
-    this.$("action-sheet")?.addEventListener("click", e => { if (e.target.id === "action-sheet") this.$("action-sheet").classList.remove("active"); });
-    this.$("action-close")?.addEventListener("click", () => this.$("action-sheet")?.classList.remove("active"));
-    this.$("premium-sheet")?.addEventListener("click", e => { if (e.target.id === "premium-sheet") this.$("premium-sheet").classList.remove("active"); });
-    document.querySelectorAll("[data-premium-plan]").forEach(b => { b.onclick = () => this.toast("PRO - " + (b.dataset.premiumPlan || "Plan") + " (bientôt disponible)"); });
+    };
+  },
+
+  async toggleVoiceRecording() {
+    const btn = this.$("btn-voice");
+    if (this.recorder.active) {
+      try { this.recorder.mediaRecorder?.stop(); } catch {}
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      const chunks = [];
+      rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+      rec.onstop = async () => {
+        stream.getTracks().forEach(t => t.stop());
+        this.recorder.active = false;
+        if (btn) btn.classList.remove("recording");
+        const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+        const reader = new FileReader();
+        reader.onload = async () => {
+          this.pendingMedia = { type: "audio", data: reader.result, caption: "[Message vocal]" };
+          const bar = this.$("media-preview-bar"); const content = this.$("media-preview-content");
+          if (bar && content) { content.innerHTML = `<span>🎤 Message vocal prêt</span>`; bar.style.display = "flex"; }
+          this.toast("Message vocal prêt, appuie sur Envoyer");
+        };
+        reader.readAsDataURL(blob);
+      };
+      this.recorder = { active: true, mediaRecorder: rec, stream };
+      rec.start();
+      if (btn) btn.classList.add("recording");
+      this.toast("Enregistrement... appuie encore pour arrêter");
+    } catch {
+      this.toast("Micro refusé");
+    }
   }
 };
+
+window.App = App;
+window.openSupport = openSupport;
+document.addEventListener("DOMContentLoaded", () => App.init());
