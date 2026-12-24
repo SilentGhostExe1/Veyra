@@ -8,9 +8,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Veyra — AI Companion</title>
-  <link rel="manifest" href="manifest.json?v=12">
-  <link rel="icon" type="image/png" href="assets/icon-192.png">
-  <link rel="apple-touch-icon" href="assets/icon-192.png">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="stylesheet" href="style.css?v=12">
 <style>
 #btn-premium,[data-settings-action="premium"],[data-settings-action="notifications"],.settings-row:has(#settings-dark-toggle),.settings-card:has(#st-proactive){display:none!important}
@@ -263,7 +263,7 @@
 
 <!-- ============ 4. PROFILE UTILISATEUR ============ -->
 <div id="tab-profile" class="screen">
-  <header class="top-bar profile-top-bar">
+  <header class="profile-top-bar top-bar">
     <div class="brand-wrap">
       <div class="brand-logo-wrap">
         <img src="logo.png" alt="" class="brand-logo" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'">
@@ -639,7 +639,7 @@
 <script src="traduction.js?v=9"></script>
 <script src="live.js"></script>
 <script>
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js?v=12").catch(()=>{});
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
 </script>
 <script>
   document.addEventListener("DOMContentLoaded", () => {
