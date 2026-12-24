@@ -3,6 +3,8 @@ function openSupport() {
   window.location.href = "mailto:veyraappstudio@gmail.com?subject=Aide Veyra&body=Bonjour Veyra Studio,";
 }
 const COUNTRIES = { "Haiti": "America/Port-au-Prince", "France": "Europe/Paris", "United States": "America/New_York", "Canada": "America/Toronto", "Dominican Republic": "America/Santo_Domingo", "Brazil": "America/Sao_Paulo", "Mexico": "America/Mexico_City", "Spain": "Europe/Madrid", "United Kingdom": "Europe/London", "Germany": "Europe/Berlin", "Italy": "Europe/Rome", "Senegal": "Africa/Dakar", "Côte d’Ivoire": "Africa/Abidjan", "Nigeria": "Africa/Lagos", "Japan": "Asia/Tokyo", "South Korea": "Asia/Seoul" };
+const LIVE_VOICES = { luna: "Aoede", mia: "Kore", aria: "Aoede", jade: "Kore", lina: "Aoede", elena: "Kore", nova: "Kore", kai: "Puck", zeno: "Charon", leo: "Puck", marc: "Charon", rex: "Fenrir", vik: "Charon" };
+const VEYRA_LOGO = "logo.png";
 const App = {
   state: null,
   currentChar: null,
@@ -15,7 +17,8 @@ const App = {
   profileTab: "creations",
   currentSeeAll: "featured",
   recorder: { active: false, mediaRecorder: null, stream: null, audioCtx: null },
-  call: { active: false, startedAt: 0, timer: null, micEnabled: true, speakerEnabled: true, listening: false, sending: false, ttsSpeaking: false, vadTimer: null, recognition: null },
+  call: { active: false, startedAt: 0, timer: null, micEnabled: true, speakerEnabled: true, listening: false, sending: false, ttsSpeaking: false, vadTimer: null, recognition: null, live: false },
+  _live: { ws: null, stream: null, audioCtx: null, workletNode: null, sourceNode: null, playCtx: null, playGain: null, nextPlayTime: 0, sources: [], ready: false, userText: "", aiText: "" },
   _callPendingText: "",
   _callSilenceTimer: null,
   _toastTimer: null,
@@ -46,14 +49,13 @@ const App = {
       if (typeof CONFIG === "undefined") {
         window.CONFIG = { DEFAULT_AVATAR: "" };
       }
-
+      if (typeof VEYRA_STUDIO !== "undefined" && VEYRA_STUDIO) VEYRA_STUDIO.avatar = VEYRA_LOGO;
       this.state = Storage.load() || {};
       if (!this.state.settings) this.state.settings = { lang: "fr" };
       if (!this.state.customCharacters) this.state.customCharacters = [];
       if (!this.state.conversations) this.state.conversations = {};
       if (!this.state.likedCharacters) this.state.likedCharacters = [];
       if (!this.state.followingCreators) this.state.followingCreators = [];
-
       if (!this.state.userProfile) {
         this.state.userProfile = { name: "Hi", handle: "@hi", bio: "", avatar: "", followers: 0, following: 0, isPro: false, subscription: "free", verified: false, joined: "Dec 2026", gender: "", age: "", city: "", proactive: false, absence: 6 };
       }
@@ -78,10 +80,8 @@ const App = {
         try { Storage.save(this.state); } catch {}
         this.syncProfileToCloudflare();
       }
-
       try { if (I18N.setLang) I18N.setLang(this.state.settings.lang); } catch {}
       try { this.applyTranslations(); } catch {}
-
       this.renderCharacterGrids();
       this.renderProfile();
       this.renderChats();
@@ -102,8 +102,6 @@ const App = {
     }
   },
 
-  // ===== PUSH - pour que le perso puisse te parler même téléphone fermé, comme Messenger =====
-  // Sans ça, le proactif ne marche que si l'app reste ouverte.
   async enablePush() {
     try {
       if (!("Notification" in window) || !("serviceWorker" in navigator)) return;
@@ -116,7 +114,6 @@ const App = {
       const existing = await reg.pushManager.getSubscription();
       if (existing) return;
       const vapidPublic = "BFANFxZrlpZb3COe6XympVSzDIveaN7ENgEmV6RkEUnnXLi20brYc5jXtcGRifgV2x7Piv_MjkBNAYz9LlCvYXs";
-      if (!vapidPublic || vapidPublic === "BFANFxZrlpZb3COe6XympVSzDIveaN7ENgEmV6RkEUnnXLi20brYc5jXtcGRifgV2x7Piv_MjkBNAYz9LlCvYXs") return;
       const urlBase64ToUint8Array = (base64String) => {
         const padding = "=".repeat((4 - base64String.length % 4) % 4);
         const base64 = (base64String + padding).replace(/\-/g, "+").replace(/_/g, "/");
@@ -125,13 +122,9 @@ const App = {
         for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
         return outputArray;
       };
-      const sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(vapidPublic)
-      });
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(vapidPublic) });
       await fetch(`${(typeof CONFIG !== "undefined" && CONFIG.API_BASE ? CONFIG.API_BASE : "").replace(/\/+$/, "")}/api/push-subscribe`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ deviceId: Storage.getDeviceId(), subscription: sub })
       }).catch(() => {});
     } catch {}
@@ -152,12 +145,10 @@ const App = {
     const ids = new Set(base.map(c => c.id));
     return [...base, ...(this.state?.customCharacters || []).filter(c => !ids.has(c.id))];
   },
-
   toNumber(n) {
     if (typeof n === "number" && !isNaN(n)) return n;
     if (typeof n === "string") {
-      const s = n.trim();
-      if (!s) return 0;
+      const s = n.trim(); if (!s) return 0;
       if (/M$/i.test(s)) return Math.round(parseFloat(s) * 1000000) || 0;
       if (/K$/i.test(s)) return Math.round(parseFloat(s) * 1000) || 0;
       return parseInt(s.replace(/[^0-9]/g, ""), 10) || 0;
@@ -170,7 +161,6 @@ const App = {
     if (num >= 1000) return (num / 1000).toFixed(1).replace(/\.0$/, "") + "K";
     return String(num);
   },
-
   isVerifiedForChar(char) { return !!char; },
   isProUser() { const p = this.state.userProfile || {}; return p.isPro === true || p.subscription === "pro" || p.subscription === "premium"; },
   isVerifiedForCreator(creator) {
@@ -189,9 +179,7 @@ const App = {
         this.state.userProfile = { ...this.state.userProfile, ...serverProfile };
         if (serverProfile.followers == null) this.state.userProfile.followers = keepFollowers;
         if (serverProfile.following == null) this.state.userProfile.following = keepFollowing;
-        if ((this.state.followingCreators || []).length > 0 && !this.state.userProfile.following) {
-          this.state.userProfile.following = this.state.followingCreators.length;
-        }
+        if ((this.state.followingCreators || []).length > 0 && !this.state.userProfile.following) this.state.userProfile.following = this.state.followingCreators.length;
         Storage.save(this.state);
       }
       const stats = await API.getStats();
@@ -199,14 +187,13 @@ const App = {
       if (stats.studio && typeof VEYRA_STUDIO !== "undefined") {
         VEYRA_STUDIO.followers = stats.studio.followers ?? 0;
         VEYRA_STUDIO.following = stats.studio.following ?? 0;
+        VEYRA_STUDIO.avatar = VEYRA_LOGO;
       }
       if (stats.characters) {
         this.allCharacters().forEach(c => {
           const s = stats.characters[c.id];
           if (s) {
-            c.likes = s.likes ?? 0;
-            c.chats = s.chats ?? 0;
-            c.weekChats = s.weekChats ?? 0;
+            c.likes = s.likes ?? 0; c.chats = s.chats ?? 0; c.weekChats = s.weekChats ?? 0;
             if (s.rating) c.rating = s.rating;
             if (s.rating_count != null) c.rating_count = s.rating_count;
             c.followers = s.followers ?? c.followers ?? 0;
@@ -216,16 +203,11 @@ const App = {
       }
       if (stats.profile) {
         if (typeof stats.profile.followers === "number") this.state.userProfile.followers = stats.profile.followers;
-        if (typeof stats.profile.following === "number" && stats.profile.following > 0) {
-          this.state.userProfile.following = stats.profile.following;
-        } else if ((this.state.followingCreators || []).length > 0) {
-          this.state.userProfile.following = this.state.followingCreators.length;
-        }
+        if (typeof stats.profile.following === "number" && stats.profile.following > 0) this.state.userProfile.following = stats.profile.following;
+        else if ((this.state.followingCreators || []).length > 0) this.state.userProfile.following = this.state.followingCreators.length;
       }
       Storage.save(this.state);
-      this.renderCharacterGrids();
-      this.renderProfile();
-      this.updateChatsBadge();
+      this.renderCharacterGrids(); this.renderProfile(); this.updateChatsBadge();
       if (this.currentChar) this.openCharacterSheet(this.currentChar.id);
       if (this.currentCreator && this.$("creator-sheet")?.classList.contains("active")) {
         const targetId = this.currentCreator.name === "Veyra Studio" ? "veyra_studio" : this.currentCreator.name;
@@ -245,48 +227,29 @@ const App = {
         char.likes = res.likes;
         if (res.liked) { if (!this.state.likedCharacters.includes(characterId)) this.state.likedCharacters.push(characterId); }
         else { this.state.likedCharacters = this.state.likedCharacters.filter(x => x !== characterId); }
-        Storage.save(this.state);
-        this.renderCharacterGrids();
-        this.renderProfile();
+        Storage.save(this.state); this.renderCharacterGrids(); this.renderProfile();
         if (this.currentChar?.id === characterId) this.openCharacterSheet(characterId);
-        this.toast(res.liked ? "Liked ♥" : "Unliked");
-        return;
+        this.toast(res.liked ? "Liked ♥" : "Unliked"); return;
       }
     } catch {}
     const isLiked = (this.state.likedCharacters || []).includes(characterId);
     if (isLiked) { this.state.likedCharacters = this.state.likedCharacters.filter(x => x !== characterId); char.likes = Math.max(0, (char.likes || 0) - 1); }
     else { this.state.likedCharacters.push(characterId); char.likes = (char.likes || 0) + 1; }
     try { Storage.save(this.state); } catch {}
-    this.renderCharacterGrids();
-    this.renderProfile();
+    this.renderCharacterGrids(); this.renderProfile();
     if (this.currentChar?.id === characterId) this.openCharacterSheet(characterId);
   },
 
   async toggleFollowCreator(targetId) {
     const isF = (this.state.followingCreators || []).includes(targetId);
-    if (isF) {
-      this.state.followingCreators = this.state.followingCreators.filter(x => x !== targetId);
-      this.state.userProfile.following = Math.max(0, (this.state.userProfile.following || 0) - 1);
-    } else {
-      this.state.followingCreators.push(targetId);
-      this.state.userProfile.following = (this.state.userProfile.following || 0) + 1;
-    }
-    if (targetId === "veyra_studio" && typeof VEYRA_STUDIO !== "undefined") {
-      VEYRA_STUDIO.followers = Math.max(0, (VEYRA_STUDIO.followers || 0) + (isF ? -1 : 1));
-    }
+    if (isF) { this.state.followingCreators = this.state.followingCreators.filter(x => x !== targetId); this.state.userProfile.following = Math.max(0, (this.state.userProfile.following || 0) - 1); }
+    else { this.state.followingCreators.push(targetId); this.state.userProfile.following = (this.state.userProfile.following || 0) + 1; }
+    if (targetId === "veyra_studio" && typeof VEYRA_STUDIO !== "undefined") VEYRA_STUDIO.followers = Math.max(0, (VEYRA_STUDIO.followers || 0) + (isF ? -1 : 1));
     try { Storage.save(this.state); } catch {}
     const followBtn = this.$("creator-follow-btn");
-    if (followBtn) {
-      const nowFollowing = !isF;
-      followBtn.textContent = nowFollowing ? "Following ✓" : "Follow";
-      followBtn.classList.toggle("following", nowFollowing);
-    }
-    if (this.$("creator-followers") && targetId === "veyra_studio" && typeof VEYRA_STUDIO !== "undefined") {
-      this.$("creator-followers").textContent = this.formatCount(VEYRA_STUDIO.followers);
-    }
-    this.renderProfile();
-    this.renderCharacterGrids();
-    this.toast(!isF ? "Following ✓" : "Unfollowed");
+    if (followBtn) { followBtn.textContent = !isF ? "Following ✓" : "Follow"; followBtn.classList.toggle("following", !isF); }
+    if (this.$("creator-followers") && targetId === "veyra_studio" && typeof VEYRA_STUDIO !== "undefined") this.$("creator-followers").textContent = this.formatCount(VEYRA_STUDIO.followers);
+    this.renderProfile(); this.renderCharacterGrids(); this.toast(!isF ? "Following ✓" : "Unfollowed");
     try {
       const res = await API.followCreator(targetId);
       if (res) {
@@ -313,8 +276,7 @@ const App = {
         if (char) { char.rating = res.rating; if (res.rating_count != null) char.rating_count = res.rating_count; }
         this.renderCharacterGrids();
         if (this.currentChar?.id === characterId) this.openCharacterSheet(characterId);
-        this.toast(`Merci ! Note: ${res.rating}★ (${res.rating_count || 0} avis)`);
-        return;
+        this.toast(`Merci ! Note: ${res.rating}★ (${res.rating_count || 0} avis)`); return;
       }
     } catch {}
     const char = this.allCharacters().find(c => c.id === characterId);
@@ -394,25 +356,13 @@ const App = {
     if (!featured.length) featured = filtered.slice(0, 6);
     let popular = this.popularOfWeek(filtered);
     if (!popular.length) popular = filtered.slice(0, 6);
-    const fg = this.$("featured-grid");
-    const pg = this.$("popular-grid");
+    const fg = this.$("featured-grid"); const pg = this.$("popular-grid");
     if (!fg && !pg) { console.error("ERREUR: #featured-grid et #popular-grid introuvables dans index.html"); return; }
-    if (fg) {
-      fg.innerHTML = "";
-      if (featured.length) featured.forEach(c => fg.appendChild(this.createCharacterCard(c)));
-      else fg.innerHTML = `<div class="empty-state" style="grid-column:1/-1;padding:18px;"><div>No featured characters match.</div></div>`;
-    }
-    if (pg) {
-      pg.innerHTML = "";
-      if (popular.length) popular.forEach(c => pg.appendChild(this.createCharacterCard(c)));
-      else pg.innerHTML = `<div class="empty-state" style="grid-column:1/-1;padding:18px;"><div>No popular characters match.</div></div>`;
-    }
+    if (fg) { fg.innerHTML = ""; if (featured.length) featured.forEach(c => fg.appendChild(this.createCharacterCard(c))); else fg.innerHTML = `<div class="empty-state" style="grid-column:1/-1;padding:18px;"><div>No featured characters match.</div></div>`; }
+    if (pg) { pg.innerHTML = ""; if (popular.length) popular.forEach(c => pg.appendChild(this.createCharacterCard(c))); else pg.innerHTML = `<div class="empty-state" style="grid-column:1/-1;padding:18px;"><div>No popular characters match.</div></div>`; }
     this.updateChatsBadge();
   },
-
-  popularOfWeek(list) {
-    return [...list].sort((a, b) => (b.weekChats || 0) - (a.weekChats || 0) || (parseFloat(b.rating) || 0) - (parseFloat(a.rating) || 0)).slice(0, 8);
-  },
+  popularOfWeek(list) { return [...list].sort((a, b) => (b.weekChats || 0) - (a.weekChats || 0) || (parseFloat(b.rating) || 0) - (parseFloat(a.rating) || 0)).slice(0, 8); },
   createCharacterCard(char, opts = {}) {
     const conv = (this.state.conversations || {})[char.id];
     const unread = conv?.unread || 0;
@@ -423,7 +373,7 @@ const App = {
     card.innerHTML = `
       <img src="${char.image}" alt="${char.name}" loading="lazy" onerror="this.style.display='none'">
       <div class="char-shade"></div>
-      <div class="char-top-row"><div class="char-online"><span class="dot"></span>IA</div><button class="char-more" type="button" aria-label="More">...</button></div>
+      <div class="char-top-row"><div class="char-online"><span class="dot"></span>En ligne</div><button class="char-more" type="button" aria-label="More">...</button></div>
       ${unread > 0 ? `<div class="char-unread">${unread > 9 ? "9+" : unread}</div>` : ""}
       <div class="char-info">
         <div class="char-name">${char.name}${verified ? `<span class="verified is-verified"><svg><use href="#ico-check"/></svg></span>` : ""}</div>
@@ -431,22 +381,17 @@ const App = {
         <div class="char-bottom-row"><span class="char-likes">★ ${Number(char.rating || 0).toFixed(1)}${char.rating_count ? ` (${char.rating_count})` : ""} · 💬 ${this.formatCount(char.chats)}</span><span class="char-go"><svg><use href="#ico-arrow-right"/></svg></span></div>
       </div>`;
     const moreBtn = card.querySelector(".char-more");
-    if (moreBtn) {
-      moreBtn.onclick = (e) => {
-        e.stopPropagation();
-        this.openActionSheet(char.name, [
-          { label: "Start Chat", icon: "💬", onClick: () => this.openChat(char.id) },
-          { label: "View Profile", icon: "👤", onClick: () => this.openCharacterSheet(char.id) },
-          { label: "Share", icon: "↗", onClick: () => { this.currentChar = char; this.shareCharacter(); } }
-        ]);
-      };
-    }
+    if (moreBtn) moreBtn.onclick = (e) => { e.stopPropagation(); this.openActionSheet(char.name, [
+      { label: "Start Chat", icon: "💬", onClick: () => this.openChat(char.id) },
+      { label: "View Profile", icon: "👤", onClick: () => this.openCharacterSheet(char.id) },
+      { label: "Share", icon: "↗", onClick: () => { this.currentChar = char; this.shareCharacter(); } }
+    ]); };
     card.onclick = () => opts.onClick ? opts.onClick() : this.openCharacterSheet(char.id);
     return card;
   },
   getStudio() {
-    if (typeof VEYRA_STUDIO !== "undefined" && VEYRA_STUDIO) return VEYRA_STUDIO;
-    return { name: "Veyra Studio", handle: "@veyra_studio", bio: "Crafting unforgettable AI characters.", avatar: "", followers: 0, following: 0, verified: true, isPro: true, joined: "March 2024" };
+    if (typeof VEYRA_STUDIO !== "undefined" && VEYRA_STUDIO) return { ...VEYRA_STUDIO, avatar: VEYRA_LOGO };
+    return { name: "Veyra Studio", handle: "@veyra_studio", bio: "Crafting unforgettable AI characters.", avatar: VEYRA_LOGO, followers: 0, following: 0, verified: true, isPro: true, joined: "March 2024" };
   },
   getCreatorFor(char) {
     if (!char) return this.getStudio();
@@ -456,6 +401,7 @@ const App = {
         const merged = { ...base, ...char.creator };
         if (char.creator.name === "Veyra Studio" || !char.creator.name) {
           merged.name = base.name; merged.handle = base.handle; merged.bio = char.creator.bio || base.bio;
+          merged.avatar = VEYRA_LOGO;
           merged.followers = char.creator.followers ?? base.followers;
           merged.following = char.creator.following ?? base.following;
           merged.verified = true; merged.isPro = true; merged.joined = char.creator.joined || base.joined;
@@ -496,11 +442,7 @@ const App = {
     const targetId = creator.name === "Veyra Studio" ? "veyra_studio" : creator.name;
     const isFollowing = (this.state.followingCreators || []).includes(targetId) || (this.state.followingCreators || []).includes(creator.name);
     const followBtn = this.$("creator-follow-btn");
-    if (followBtn) {
-      followBtn.textContent = isFollowing ? "Following ✓" : "Follow";
-      followBtn.classList.toggle("following", isFollowing);
-      followBtn.onclick = () => this.toggleFollowCreator(targetId);
-    }
+    if (followBtn) { followBtn.textContent = isFollowing ? "Following ✓" : "Follow"; followBtn.classList.toggle("following", isFollowing); followBtn.onclick = () => this.toggleFollowCreator(targetId); }
     const grid = this.$("creator-grid"); if (grid) grid.innerHTML = "";
     const list = this.allCharacters().filter(c => this.getCreatorFor(c).name === creator.name);
     if (this.$("creator-count")) this.$("creator-count").textContent = String(list.length);
@@ -516,11 +458,7 @@ const App = {
     if (this.$("sheet-name")) this.$("sheet-name").textContent = char.name;
     const lang = (typeof I18N !== "undefined" ? I18N.lang : "fr") || "fr";
     const sheetVerified = this.$("sheet-verified");
-    if (sheetVerified) {
-      const show = this.isVerifiedForChar(char);
-      sheetVerified.classList.toggle("is-verified", show);
-      sheetVerified.style.display = show ? "grid" : "none";
-    }
+    if (sheetVerified) { const show = this.isVerifiedForChar(char); sheetVerified.classList.toggle("is-verified", show); sheetVerified.style.display = show ? "grid" : "none"; }
     if (this.$("sheet-tagline")) this.$("sheet-tagline").textContent = (char.tagline?.[lang] || char.tagline?.fr || "") + (char.city ? ` · 📍 ${char.city}${char.country && char.country !== char.city ? ", " + char.country : ""}` : "");
     if (this.$("sheet-desc")) this.$("sheet-desc").textContent = char.description?.[lang] || char.description?.fr || char.persona || "";
     if (this.$("sheet-rating")) this.$("sheet-rating").textContent = char.rating != null ? `${Number(char.rating).toFixed(1)}${char.rating_count ? ` (${char.rating_count} avis)` : ""}` : "0";
@@ -529,38 +467,24 @@ const App = {
     if (this.$("sheet-stats-detail")) this.$("sheet-stats-detail").textContent = `★ ${Number(char.rating || 0).toFixed(1)} (${char.rating_count || 0} avis) • ${this.formatCount(char.chats || 0)} chats`;
     const creator = this.getCreatorFor(char);
     if (this.$("created-by-name")) this.$("created-by-name").textContent = creator.name;
-    if (this.$("created-by-avatar")) this.$("created-by-avatar").textContent = (creator.name || "V").slice(0,1).toUpperCase();
-    const traitsRow = this.$("sheet-traits"); if (traitsRow) { traitsRow.innerHTML = ""; (char.traits || []).forEach(t => { const pill = document.createElement("span"); pill.className = "trait"; pill.textContent = t; traitsRow.appendChild(pill); }); if (char.traitsExtra) { const extra = document.createElement("span"); extra.className = "trait extra"; extra.textContent = `+${char.traitsExtra}`; traitsRow.appendChild(extra); } }
-    let starsEl = this.$("sheet-stars");
-    if (!starsEl && this.$("sheet-traits")) {
-      starsEl = document.createElement("div"); starsEl.id = "sheet-stars";
-      starsEl.style.cssText = "display:flex;gap:4px;font-size:22px;cursor:pointer;margin:8px 0;";
-      this.$("sheet-traits").parentNode?.insertBefore(starsEl, this.$("sheet-traits"));
+    const createdByAvatar = this.$("created-by-avatar");
+    if (createdByAvatar) {
+      if (creator.avatar) createdByAvatar.innerHTML = `<img src="${creator.avatar}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block;">`;
+      else createdByAvatar.textContent = (creator.name || "V").slice(0,1).toUpperCase();
     }
+    const traitsRow = this.$("sheet-traits");
+    if (traitsRow) { traitsRow.innerHTML = ""; (char.traits || []).forEach(t => { const pill = document.createElement("span"); pill.className = "trait"; pill.textContent = t; traitsRow.appendChild(pill); }); if (char.traitsExtra) { const extra = document.createElement("span"); extra.className = "trait extra"; extra.textContent = `+${char.traitsExtra}`; traitsRow.appendChild(extra); } }
+    let starsEl = this.$("sheet-stars");
+    if (!starsEl && this.$("sheet-traits")) { starsEl = document.createElement("div"); starsEl.id = "sheet-stars"; starsEl.style.cssText = "display:flex;gap:4px;font-size:22px;cursor:pointer;margin:8px 0;"; this.$("sheet-traits").parentNode?.insertBefore(starsEl, this.$("sheet-traits")); }
     if (starsEl) {
       const cur = Math.round(parseFloat(char.rating || 0) || 0);
       starsEl.innerHTML = "";
-      for (let i = 1; i <= 5; i++) {
-        const b = document.createElement("button");
-        b.type = "button"; b.textContent = i <= cur ? "★" : "☆";
-        b.style.cssText = "background:none;border:none;font-size:22px;cursor:pointer;color:#FFC107;";
-        b.onclick = () => this.rateCharacter(charId, i);
-        starsEl.appendChild(b);
-      }
+      for (let i = 1; i <= 5; i++) { const b = document.createElement("button"); b.type = "button"; b.textContent = i <= cur ? "★" : "☆"; b.style.cssText = "background:none;border:none;font-size:22px;cursor:pointer;color:#FFC107;"; b.onclick = () => this.rateCharacter(charId, i); starsEl.appendChild(b); }
     }
     const likeBtnSheet = this.$("sheet-like-btn");
-    if (likeBtnSheet) {
-      const isLiked = (this.state.likedCharacters || []).includes(charId);
-      likeBtnSheet.textContent = isLiked ? "♥ Liked" : "♡ Like";
-      likeBtnSheet.classList.toggle("liked", isLiked);
-      likeBtnSheet.onclick = () => this.toggleLike(charId);
-    }
+    if (likeBtnSheet) { const isLiked = (this.state.likedCharacters || []).includes(charId); likeBtnSheet.textContent = isLiked ? "♥ Liked" : "♡ Like"; likeBtnSheet.classList.toggle("liked", isLiked); likeBtnSheet.onclick = () => this.toggleLike(charId); }
     const addBtn = this.$("sheet-add-lib");
-    if (addBtn) {
-      const inLib = (this.state.customCharacters || []).some(c => c.id === char.id);
-      addBtn.classList.toggle("saved", inLib);
-      addBtn.innerHTML = inLib ? `<svg><use href="#ico-check"/></svg> In Library` : `<svg><use href="#ico-bookmark"/></svg> Add to Library`;
-    }
+    if (addBtn) { const inLib = (this.state.customCharacters || []).some(c => c.id === char.id); addBtn.classList.toggle("saved", inLib); addBtn.innerHTML = inLib ? `<svg><use href="#ico-check"/></svg> In Library` : `<svg><use href="#ico-bookmark"/></svg> Add to Library`; }
     if (this.$("char-sheet")) this.$("char-sheet").classList.add("active");
   },
   openAllSheet(type) {
@@ -580,7 +504,7 @@ const App = {
     const grid = this.$("creations-grid");
     if (grid) {
       grid.innerHTML = "";
-      if (!creations.length) { grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><div class="empty-icon">✨</div><div>No creations yet. Tap + to create your first character!</div></div>`; }
+      if (!creations.length) grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><div class="empty-icon">✨</div><div>No creations yet. Tap + to create your first character!</div></div>`;
       else creations.forEach(c => grid.appendChild(this.createCharacterCard(c, { crown: false, onClick: () => this.openCharacterSheet(c.id) })));
     }
   },
@@ -589,11 +513,7 @@ const App = {
     list.innerHTML = "";
     const convs = Object.entries(this.state.conversations || {}).filter(([charId]) => this.allCharacters().some(c => c.id === charId));
     const q = (this.chatsQuery || "").trim().toLowerCase();
-    const filtered = convs.filter(([charId]) => {
-      if (!q) return true;
-      const char = this.allCharacters().find(c => c.id === charId); if (!char) return false;
-      return char.name.toLowerCase().includes(q);
-    });
+    const filtered = convs.filter(([charId]) => { if (!q) return true; const char = this.allCharacters().find(c => c.id === charId); if (!char) return false; return char.name.toLowerCase().includes(q); });
     if (!filtered.length) {
       if (empty) empty.style.display = "flex";
       if (!convs.length) list.innerHTML = "";
@@ -612,20 +532,13 @@ const App = {
   },
   updateChatsBadge() {
     const total = Object.values(this.state.conversations || {}).reduce((s, c) => s + (c.unread || 0), 0);
-    const el = this.$("chats-badge");
-    if (!el) return;
-    if (total > 0) {
-      el.style.display = "grid";
-      el.textContent = total > 9 ? "9+" : String(total);
-    } else {
-      el.style.display = "none";
-    }
+    const el = this.$("chats-badge"); if (!el) return;
+    if (total > 0) { el.style.display = "grid"; el.textContent = total > 9 ? "9+" : String(total); }
+    else el.style.display = "none";
   },
   renderProfile() {
     const p = this.state.userProfile || {}; const isPro = this.isProUser();
-    if ((this.state.followingCreators || []).length > 0 && (!p.following || p.following === 0)) {
-      p.following = this.state.followingCreators.length;
-    }
+    if ((this.state.followingCreators || []).length > 0 && (!p.following || p.following === 0)) p.following = this.state.followingCreators.length;
     if (this.$("profile-name")) this.$("profile-name").textContent = p.name || "Hi";
     if (this.$("profile-handle")) this.$("profile-handle").textContent = p.handle || "@hi";
     if (this.$("profile-bio")) this.$("profile-bio").textContent = p.bio || "";
@@ -642,54 +555,24 @@ const App = {
       if (p.avatar) { img.src = p.avatar; img.style.display = "block"; letter.style.display = "none"; }
       else { img.style.display = "none"; letter.style.display = "grid"; letter.textContent = (p.name || "H").slice(0,1).toUpperCase(); }
     }
-    if (this.$("settings-avatar-letter")) {
-      const sa = this.$("settings-avatar-letter");
-      sa.textContent = p.avatar ? "" : (p.name || "H").slice(0,1).toUpperCase();
-      sa.style.backgroundImage = p.avatar ? `url(${p.avatar})` : ""; sa.style.backgroundSize = "cover"; sa.style.backgroundPosition = "center";
-    }
+    if (this.$("settings-avatar-letter")) { const sa = this.$("settings-avatar-letter"); sa.textContent = p.avatar ? "" : (p.name || "H").slice(0,1).toUpperCase(); sa.style.backgroundImage = p.avatar ? `url(${p.avatar})` : ""; sa.style.backgroundSize = "cover"; sa.style.backgroundPosition = "center"; }
     if (this.$("stat-followers")) this.$("stat-followers").textContent = this.formatCount(p.followers);
-    if (this.$("stat-following")) {
-      this.$("stat-following").textContent = this.formatCount(p.following);
-      this.$("stat-following").style.cursor = "pointer";
-      this.$("stat-following").onclick = () => this.openFollowingList();
-    }
+    if (this.$("stat-following")) { this.$("stat-following").textContent = this.formatCount(p.following); this.$("stat-following").style.cursor = "pointer"; this.$("stat-following").onclick = () => this.openFollowingList(); }
     if (this.$("stat-characters")) this.$("stat-characters").textContent = String((this.state.customCharacters || []).length);
     const creationsGrid = this.$("profile-creations-grid");
-    if (creationsGrid) {
-      creationsGrid.innerHTML = "";
-      const creations = this.state.customCharacters || [];
-      if (!creations.length) creationsGrid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><div class="empty-icon">✨</div><div>No creations yet.</div></div>`;
-      else creations.forEach(c => creationsGrid.appendChild(this.createCharacterCard(c)));
-    }
+    if (creationsGrid) { creationsGrid.innerHTML = ""; const creations = this.state.customCharacters || []; if (!creations.length) creationsGrid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><div class="empty-icon">✨</div><div>No creations yet.</div></div>`; else creations.forEach(c => creationsGrid.appendChild(this.createCharacterCard(c))); }
     const likedGrid = this.$("profile-liked-grid");
-    if (likedGrid) {
-      likedGrid.innerHTML = "";
-      const likedIds = this.state.likedCharacters || [];
-      const liked = this.allCharacters().filter(c => likedIds.includes(c.id));
-      if (!liked.length) likedGrid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><div class="empty-icon">💜</div><div>No liked characters yet. Tap ♥ on a character.</div></div>`;
-      else liked.forEach(c => likedGrid.appendChild(this.createCharacterCard(c)));
-    }
+    if (likedGrid) { likedGrid.innerHTML = ""; const likedIds = this.state.likedCharacters || []; const liked = this.allCharacters().filter(c => likedIds.includes(c.id)); if (!liked.length) likedGrid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><div class="empty-icon">💜</div><div>No liked characters yet. Tap ♥ on a character.</div></div>`; else liked.forEach(c => likedGrid.appendChild(this.createCharacterCard(c))); }
     document.querySelectorAll(".profile-tab").forEach(b => b.classList.toggle("active", b.dataset.profileTab === this.profileTab));
     if (this.$("profile-creations")) this.$("profile-creations").classList.toggle("active", this.profileTab === "creations");
     if (this.$("profile-liked")) this.$("profile-liked").classList.toggle("active", this.profileTab === "liked");
   },
-
   openFollowingList() {
     const list = this.state.followingCreators || [];
     const count = this.state.userProfile.following || list.length;
     if (!list.length) { this.toast(`Tu suis ${count} personne(s) - recharge en cours...`); this.loadRealStats(); return; }
-    this.openActionSheet(`Tu suis ${count} personne(s)`, list.map(id => ({
-      label: id === "veyra_studio" ? "Veyra Studio (@veyra_studio)" : id,
-      icon: "👤",
-      onClick: () => {
-        if (id === "veyra_studio") {
-          const luna = this.allCharacters()[0];
-          if (luna) this.openCreatorSheet(luna.id);
-        }
-      }
-    })));
+    this.openActionSheet(`Tu suis ${count} personne(s)`, list.map(id => ({ label: id === "veyra_studio" ? "Veyra Studio (@veyra_studio)" : id, icon: "👤", onClick: () => { if (id === "veyra_studio") { const luna = this.allCharacters()[0]; if (luna) this.openCreatorSheet(luna.id); } } })));
   },
-
   openEditProfile() { this.fillEditProfile(); this.switchTab("edit-profile"); },
   fillEditProfile() {
     this._editAvatar = null;
@@ -709,11 +592,7 @@ const App = {
     const p = this.state.userProfile || {};
     const newName = this.$("st-name")?.value.trim();
     if (/veyra[\s._-]*studio/i.test(newName || "")) { this.toast("Ce nom est réservé à l'application"); return; }
-    if (newName) {
-      p.name = newName;
-      const clean = newName.toLowerCase().replace(/[^a-z0-9_]/g, "_").replace(/_+/g, "_").replace(/^_+|_+$/g, "");
-      if (clean) p.handle = "@" + clean;
-    }
+    if (newName) { p.name = newName; const clean = newName.toLowerCase().replace(/[^a-z0-9_]/g, "_").replace(/_+/g, "_").replace(/^_+|_+$/g, ""); if (clean) p.handle = "@" + clean; }
     if (this.$("st-bio")) p.bio = this.$("st-bio").value.trim();
     if (this.$("st-age")) p.age = this.$("st-age").value;
     if (this.$("st-city")) p.city = this.$("st-city").value.trim();
@@ -798,20 +677,9 @@ const App = {
     if (emo.promise) {
       const elapsedMin = (Date.now() - emo.promise.at) / 60000;
       const overdue = Math.round(elapsedMin - emo.promise.minutes);
-      if (overdue > 2 && !emo.promise.resolved) {
-        promiseForWorker = { text: emo.promise.text, promisedMinutes: emo.promise.minutes, overdueMinutes: overdue };
-      }
+      if (overdue > 2 && !emo.promise.resolved) promiseForWorker = { text: emo.promise.text, promisedMinutes: emo.promise.minutes, overdueMinutes: overdue };
     }
-    return {
-      stage: this.getStage(conv.closeness || 0),
-      score: conv.closeness || 0,
-      mood: emo.mood || "calm",
-      conflict: emo.conflict || null,
-      conflictIntensity: emo.conflictIntensity || 0,
-      jealousyTrigger: emo.jealousyTrigger || null,
-      promise: promiseForWorker,
-      behavior: { textingStyle: "normal", attachment: 0.5, directness: 0.5, humor: 0.4 }
-    };
+    return { stage: this.getStage(conv.closeness || 0), score: conv.closeness || 0, mood: emo.mood || "calm", conflict: emo.conflict || null, conflictIntensity: emo.conflictIntensity || 0, jealousyTrigger: emo.jealousyTrigger || null, promise: promiseForWorker, behavior: { textingStyle: "normal", attachment: 0.5, directness: 0.5, humor: 0.4 } };
   },
   checkPromiseOnReturn(charId) {
     const conv = this.state.conversations[charId];
@@ -851,7 +719,7 @@ const App = {
     if (this.$("chat-avatar")) this.$("chat-avatar").src = this.currentChar.image;
     if (this.$("chat-name")) this.$("chat-name").textContent = this.currentChar.name;
     const city = this.currentChar.city || "Paris";
-    if (this.$("chat-status")) this.$("chat-status").textContent = "● Personnage IA · " + city;
+    if (this.$("chat-status")) this.$("chat-status").textContent = "● En ligne · " + city;
     if (this.$("chat-heart")) this.$("chat-heart").style.display = (this.currentChar.gender === "female" || this.currentChar.id === "luna") ? "inline" : "none";
     document.body.classList.add("chat-open");
     if (this.$("screen-chat")) this.$("screen-chat").classList.add("active");
@@ -932,17 +800,12 @@ const App = {
     conv.justReconciled = false;
     if (!conv.emotional) conv.emotional = { mood: "calm", conflict: null, conflictIntensity: 0, jealousyTrigger: null, promise: null };
     const promise = this.detectPromise(userText);
-    if (promise) {
-      conv.emotional.promise = { text: promise.text, minutes: promise.minutes, at: Date.now(), resolved: false };
-      conv.emotional.mood = "calm"; conv.emotional.conflict = null;
-    }
+    if (promise) { conv.emotional.promise = { text: promise.text, minutes: promise.minutes, at: Date.now(), resolved: false }; conv.emotional.mood = "calm"; conv.emotional.conflict = null; }
     const jealous = this.detectJealousy(userText);
     if (jealous && this.currentChar && jealous.trigger !== this.currentChar.name) {
-      conv.emotional.conflict = "jealousy";
-      conv.emotional.jealousyTrigger = jealous.trigger;
+      conv.emotional.conflict = "jealousy"; conv.emotional.jealousyTrigger = jealous.trigger;
       conv.emotional.conflictIntensity = Math.min(1, (conv.emotional.conflictIntensity || 0) + 0.4);
-      conv.emotional.mood = "jealous";
-      conv.tension = Math.min(100, (conv.tension || 0) + 15);
+      conv.emotional.mood = "jealous"; conv.tension = Math.min(100, (conv.tension || 0) + 15);
     }
     if (aggressive) {
       conv.tension = Math.min(100, (conv.tension || 0) + 35); conv.mood = Math.max(10, (conv.mood || 55) - 15); conv.closeness = Math.max(0, (conv.closeness || 5) - 4);
@@ -971,7 +834,7 @@ const App = {
     if (this.$("media-preview-content")) this.$("media-preview-content").innerHTML = "";
     if (this.$("media-input")) this.$("media-input").value = "";
   },
-  async handleMediaFile(file) {
+    async handleMediaFile(file) {
     if (!file) return;
     if (file.type.startsWith("image/")) { const dataUrl = await this.compressImageFile(file, 512, 0.72); this.pendingMedia = { type: "image", data: dataUrl }; }
     else if (file.type.startsWith("video/")) { const thumb = await this.extractVideoThumbnail(file); this.pendingMedia = { type: "video", thumbnail: thumb || "", filename: file.name }; }
@@ -1028,8 +891,7 @@ const App = {
       if (this.busy || this.call.active) return;
       const absenceMin = Number(p.absence || 6);
       const now = Date.now();
-      const all = Object.entries(this.state.conversations || {})
-        .sort((a, b) => (b[1].lastActive || 0) - (a[1].lastActive || 0));
+      const all = Object.entries(this.state.conversations || {}).sort((a, b) => (b[1].lastActive || 0) - (a[1].lastActive || 0));
       if (!all.length) return;
       const [charId, conv] = all[0];
       const msgs = conv.messages || [];
@@ -1044,28 +906,20 @@ const App = {
       const emo = this.getEmotionalContext(charId);
       let reason = "inactive";
       if (emo.promise) reason = "promise_broken";
-      else {
-        const hour = new Date().getHours();
-        if (hour >= 6 && hour < 10) reason = "morning";
-        if (hour >= 21 || hour < 2) reason = "night";
-      }
+      else { const hour = new Date().getHours(); if (hour >= 6 && hour < 10) reason = "morning"; if (hour >= 21 || hour < 2) reason = "night"; }
       const res = await API.chat({
-        characterId: char.id, character: char, userMessage: "",
-        media: null, profile: this.state.userProfile, settings: this.state.settings,
+        characterId: char.id, character: char, userMessage: "", media: null,
+        profile: this.state.userProfile, settings: this.state.settings,
         relationship: { phase: conv.phase, closeness: conv.closeness, mood: conv.mood, tension: conv.tension || 0 },
-        emotional: emo,
-        proactive: true,
-        proactiveContext: { reason, minutesInactive: Math.round(inactiveMin) },
-        callMode: false
+        emotional: emo, proactive: true,
+        proactiveContext: { reason, minutesInactive: Math.round(inactiveMin) }, callMode: false
       });
       const fullText = (res.replies || []).join(" ").trim();
       if (!fullText) return;
       conv._waitingReply = true;
-      if (this.currentChar?.id === char.id) {
-        this.pushLocalMessage("assistant", fullText);
-      } else {
-        conv.unread = (conv.unread || 0) + 1;
-        this.updateChatsBadge();
+      if (this.currentChar?.id === char.id) { this.pushLocalMessage("assistant", fullText); }
+      else {
+        conv.unread = (conv.unread || 0) + 1; this.updateChatsBadge();
         conv.messages.push({ role: "assistant", content: fullText, t: Date.now() });
         try { Storage.save(this.state); } catch {}
         this.renderChats(); this.renderCharacterGrids();
@@ -1108,8 +962,7 @@ const App = {
         media: (!isCall && media) ? { type: media.type, data: media.type === "image" || media.type === "audio" ? media.data : media.thumbnail, caption: text } : null,
         profile: this.state.userProfile, settings: this.state.settings,
         relationship: { phase: conv.phase, closeness: conv.closeness, mood: conv.mood, tension: conv.tension || 0, justReconciled: !!conv.justReconciled },
-        emotional,
-        proactive: false, callMode: isCallMode,
+        emotional, proactive: false, callMode: isCallMode,
         voiceInstruction: isCallMode ? `Tu es en APPEL VOCAL avec l'utilisateur. Phrases tres courtes, 1-2 phrases max, naturelle, comme au telephone. Tu es ${this.currentChar.name}.` : ""
       });
       if (typing) typing.remove();
@@ -1121,7 +974,7 @@ const App = {
       if (typing) typing.remove();
       if (!isCall) this.pushLocalMessage("assistant", "⚠️ " + (err.message || "Error"));
       this.call.sending = false;
-      if (this.call.active && this.call.micEnabled) this.startCallListening();
+      if (this.call.active && !this.call.live && this.call.micEnabled) this.startCallListening();
     } finally {
       this.busy = false; if (this.$("btn-send")) this.$("btn-send").disabled = false;
       this.call.sending = false;
@@ -1144,6 +997,7 @@ const App = {
     conv.lastActive = Date.now(); this.updateRelationshipUI(); try { Storage.save(this.state); } catch {}
     this.call.sending = false; this.busy = false;
     if (this.$("btn-send")) this.$("btn-send").disabled = false;
+    if (this.call.live) return;
     if (this.call.active && this.call.speakerEnabled && res.replies?.length) {
       this.speakText(res.replies[res.replies.length - 1], this.currentChar, () => { if (this.call.active && this.call.micEnabled) this.startCallListening(); });
     } else if (this.call.active && this.call.micEnabled) { this.startCallListening(); }
@@ -1176,7 +1030,7 @@ const App = {
       utter.lang = ({ fr: "fr-FR", en: "en-US", es: "es-ES" })[lang] || "fr-FR";
       utter.pitch = (character?.voice?.pitch ?? 1.1) + (Math.random() * 0.15 - 0.07);
       utter.rate = character?.voice?.rate ?? 1.05;
-      if (this.call.active) {
+      if (this.call.active && !this.call.live) {
         this.call.ttsSpeaking = true;
         const tr = this.$("call-transcript"); if (tr) tr.textContent = text;
         this.setCallStatus(`${character.name} is speaking...`);
@@ -1186,7 +1040,7 @@ const App = {
       const finish = () => {
         if (done) return; done = true;
         if (this._ttsFallback) { clearTimeout(this._ttsFallback); this._ttsFallback = null; }
-        if (this.call.active) { this.call.ttsSpeaking = false; this.$("call-avatar-wrap")?.classList.remove("speaking"); this.$("call-wave")?.classList.remove("playing"); if (this.call.micEnabled) this.setCallStatus("🎙️ Listening... Parle, je t'écoute"); }
+        if (this.call.active && !this.call.live) { this.call.ttsSpeaking = false; this.$("call-avatar-wrap")?.classList.remove("speaking"); this.$("call-wave")?.classList.remove("playing"); if (this.call.micEnabled) this.setCallStatus("🎙️ Listening... Parle, je t'écoute"); }
         if (onDone) onDone();
       };
       utter.onend = finish; utter.onerror = finish;
@@ -1200,17 +1054,236 @@ const App = {
     try { if (!navigator.mediaDevices?.getUserMedia) return true; const stream = await navigator.mediaDevices.getUserMedia({ audio: true }); stream.getTracks().forEach(t => t.stop()); return true; }
     catch (err) { this.toast("Microphone permission required"); return false; }
   },
+
+  // ===== APPEL TEMPS REEL GEMINI LIVE =====
+  liveApiBase() { try { return (typeof CONFIG !== "undefined" && CONFIG.API_BASE ? CONFIG.API_BASE : "").replace(/\/+$/, ""); } catch { return ""; } },
+  liveB64(float32) {
+    const buf = new ArrayBuffer(float32.length * 2); const view = new DataView(buf);
+    for (let i = 0; i < float32.length; i++) { const s = Math.max(-1, Math.min(1, float32[i])); view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true); }
+    const bytes = new Uint8Array(buf); let bin = "";
+    for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+    return btoa(bin);
+  },
+  liveDownsample(input, fromRate, toRate) {
+    if (fromRate === toRate) return input;
+    const ratio = fromRate / toRate; const len = Math.floor(input.length / ratio);
+    const out = new Float32Array(len);
+    for (let i = 0; i < len; i++) out[i] = input[Math.floor(i * ratio)];
+    return out;
+  },
+  liveStopPlayback() {
+    const L = this._live;
+    L.sources.forEach(s => { try { s.stop(); } catch {} });
+    L.sources = [];
+    if (L.playCtx) L.nextPlayTime = L.playCtx.currentTime;
+    this.$("call-avatar-wrap")?.classList.remove("speaking");
+    this.$("call-wave")?.classList.remove("playing");
+  },
+  livePlay(base64) {
+    const L = this._live;
+    if (!L.playCtx) return;
+    const bin = atob(base64); const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const view = new DataView(bytes.buffer);
+    const frames = Math.floor(bytes.length / 2);
+    const buffer = L.playCtx.createBuffer(1, frames, 24000);
+    const ch = buffer.getChannelData(0);
+    for (let i = 0; i < frames; i++) ch[i] = view.getInt16(i * 2, true) / 0x8000;
+    const src = L.playCtx.createBufferSource();
+    src.buffer = buffer; src.connect(L.playGain);
+    const startAt = Math.max(L.playCtx.currentTime + 0.03, L.nextPlayTime);
+    src.start(startAt);
+    L.nextPlayTime = startAt + buffer.duration;
+    L.sources.push(src);
+    src.onended = () => { L.sources = L.sources.filter(s => s !== src); };
+    this.call.ttsSpeaking = true;
+    this.$("call-avatar-wrap")?.classList.add("speaking");
+    this.$("call-wave")?.classList.add("playing");
+    this.setCallStatus(`${this.currentChar.name} is speaking...`);
+  },
+  liveSaveTurn(role, text) {
+    text = (text || "").trim();
+    if (!text || !this.currentChar) return;
+    const conv = this.state.conversations[this.currentChar.id];
+    if (!conv) return;
+    conv.messages.push({ role, content: text, t: Date.now(), callOnly: true });
+    conv.lastActive = Date.now();
+    try { Storage.save(this.state); } catch {}
+  },
+  livePrompt() {
+    const c = this.currentChar;
+    const conv = this.state.conversations[c.id] || {};
+    const emo = this.getEmotionalContext(c.id);
+    const lang = (typeof I18N !== "undefined" ? I18N.lang : "fr") || "fr";
+    const history = (conv.messages || []).filter(m => !m.callOnly).slice(-8).map(m => `${m.role === "user" ? "Lui" : c.name}: ${String(m.content).slice(0, 200)}`).join("\n");
+    return `Tu es ${c.name}, ${c.age || 22} ans, tu vis a ${c.city || "Paris"}. ${c.persona || ""}
+Style : ${c.style || "naturel et vivant"}
+Langue : ${lang === "en" ? "English" : lang === "es" ? "Espanol" : "Francais"}
+Vous etes en APPEL VOCAL en direct. Relation : phase ${conv.phase || "meeting"}, proximite ${conv.closeness || 5}/100, tension ${conv.tension || 0}/100, humeur ${emo.mood || "calm"}.
+Derniers messages ecrits avant l'appel :
+${history || "(aucun)"}
+Regles d'appel :
+- Tu es une vraie personne au telephone. Ne dis jamais que tu es une IA, programmee ou un chatbot. Si on te le demande, esquive avec humour en restant dans ton personnage.
+- Phrases courtes, 1 a 2 phrases, comme une vraie conversation. Rigole pour de vrai quand c'est drole, hesite, rebondis.
+- Ne fais pas de longs monologues. Laisse l'autre parler, pose des petites questions.
+- Si on te coupe la parole, arrete-toi et ecoute, comme une vraie personne.
+- Aucun contenu sexuel. Si la personne semble mineure, arrete tout jeu romantique.
+- Si la personne parle de suicide ou de danger, quitte le jeu, reponds serieusement, oriente vers les urgences et findahelpline.com.`;
+  },
   async startVoiceCall() {
     if (!this.currentChar) return;
     if (!(await this.ensureMicPermission())) return;
-    this.call = { active: true, startedAt: Date.now(), timer: null, micEnabled: true, speakerEnabled: true, listening: false, sending: false, ttsSpeaking: false, vadTimer: null, recognition: null };
+    const L = this._live;
+    L.ready = false; L.userText = ""; L.aiText = ""; L.sources = [];
+    this.call = { active: true, startedAt: Date.now(), timer: null, micEnabled: true, speakerEnabled: true, listening: false, sending: false, ttsSpeaking: false, vadTimer: null, recognition: null, live: true };
+    const avatar = this.$("call-avatar"); if (avatar) avatar.src = this.currentChar.image;
+    if (this.$("call-name")) this.$("call-name").textContent = this.currentChar.name;
+    this.setCallStatus("Connecting...");
+    if (this.$("call-transcript")) this.$("call-transcript").textContent = "";
+    this.$("call-overlay")?.classList.add("active");
+    this.$("call-mic")?.classList.add("active"); this.$("call-speaker")?.classList.add("active");
+    this.call.timer = setInterval(() => {
+      const s = Math.floor((Date.now() - this.call.startedAt) / 1000);
+      const el = this.$("call-timer");
+      if (el) el.textContent = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+    }, 1000);
+    try {
+      const res = await fetch(`${this.liveApiBase()}/api/live-token`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceId: Storage.getDeviceId(), characterId: this.currentChar.id })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.token) throw new Error(data.error || "Token refuse");
+      L.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      L.playCtx = new (window.AudioContext || window.webkitAudioContext)();
+      await L.playCtx.resume();
+      L.playGain = L.playCtx.createGain();
+      L.playGain.connect(L.playCtx.destination);
+      L.nextPlayTime = L.playCtx.currentTime;
+      const wsUrl = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=" + encodeURIComponent(data.token);
+      L.ws = new WebSocket(wsUrl);
+      L.ws.onopen = () => {
+        const lang = (typeof I18N !== "undefined" ? I18N.lang : "fr") || "fr";
+        L.ws.send(JSON.stringify({
+          setup: {
+            model: "models/" + (data.model || "gemini-4-live"),
+            generationConfig: {
+              responseModalities: ["AUDIO"], temperature: 0.9,
+              speechConfig: {
+                languageCode: ({ fr: "fr-FR", en: "en-US", es: "es-ES" })[lang] || "fr-FR",
+                voiceConfig: { prebuiltVoiceConfig: { voiceName: LIVE_VOICES[this.currentChar.id] || (this.currentChar.gender === "male" ? "Puck" : "Kore") } }
+              }
+            },
+            systemInstruction: { parts: [{ text: this.livePrompt() }] },
+            inputAudioTranscription: {}, outputAudioTranscription: {},
+            realtimeInputConfig: {
+              activityHandling: "START_OF_ACTIVITY_INTERRUPTS",
+              automaticActivityDetection: { disabled: false, startOfSpeechSensitivity: "START_SENSITIVITY_HIGH", endOfSpeechSensitivity: "END_SENSITIVITY_HIGH", silenceDurationMs: 700 }
+            }
+          }
+        }));
+      };
+      L.ws.onmessage = async (ev) => {
+        let msg;
+        try { msg = JSON.parse(typeof ev.data === "string" ? ev.data : await ev.data.text()); } catch { return; }
+        if (msg.setupComplete) {
+          L.ready = true;
+          await this.liveStartMic();
+          this.setCallStatus("🎙️ Listening... Parle, je t'écoute");
+          L.ws.send(JSON.stringify({
+            clientContent: {
+              turns: [{ role: "user", parts: [{ text: "[L'utilisateur vient de t'appeler. Decroche naturellement, en une phrase courte, comme si tu repondais au telephone.]" }] }],
+              turnComplete: true
+            }
+          }));
+          return;
+        }
+        const sc = msg.serverContent;
+        if (!sc) return;
+        if (sc.interrupted) { this.liveStopPlayback(); this.call.ttsSpeaking = false; }
+        if (sc.inputTranscription?.text) {
+          L.userText += sc.inputTranscription.text;
+          const tr = this.$("call-transcript");
+          if (tr) tr.textContent = `Toi : ${L.userText.trim()}`;
+        }
+        if (sc.outputTranscription?.text) {
+          L.aiText += sc.outputTranscription.text;
+          const tr = this.$("call-transcript");
+          if (tr) tr.textContent = L.aiText.trim();
+        }
+        const parts = sc.modelTurn?.parts || [];
+        for (const p of parts) { if (p.inlineData?.data) this.livePlay(p.inlineData.data); }
+        if (sc.turnComplete) {
+          this.call.ttsSpeaking = false;
+          this.$("call-avatar-wrap")?.classList.remove("speaking");
+          this.$("call-wave")?.classList.remove("playing");
+          if (L.userText.trim()) this.liveSaveTurn("user", L.userText);
+          if (L.aiText.trim()) this.liveSaveTurn("assistant", L.aiText);
+          L.userText = ""; L.aiText = "";
+          if (this.call.active) this.setCallStatus("🎙️ Listening... Parle, je t'écoute");
+        }
+      };
+      L.ws.onerror = () => { if (!L.ready) this.liveFallback(); };
+      L.ws.onclose = () => {
+        if (!L.ready && this.call.active) { this.liveFallback(); return; }
+        if (this.call.active && L.ready) { this.setCallStatus("Appel termine"); setTimeout(() => this.endVoiceCall(), 800); }
+      };
+    } catch (err) {
+      console.error("Live call error:", err);
+      this.liveFallback();
+    }
+  },
+  async liveStartMic() {
+    const L = this._live;
+    L.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    await L.audioCtx.resume();
+    L.sourceNode = L.audioCtx.createMediaStreamSource(L.stream);
+    const workletCode = `class PcmCapture extends AudioWorkletProcessor { process(inputs) { const ch = inputs[0] && inputs[0][0]; if (ch) this.port.postMessage(ch.slice(0)); return true; } } registerProcessor("pcm-capture", PcmCapture);`;
+    const blobUrl = URL.createObjectURL(new Blob([workletCode], { type: "application/javascript" }));
+    await L.audioCtx.audioWorklet.addModule(blobUrl);
+    L.workletNode = new AudioWorkletNode(L.audioCtx, "pcm-capture");
+    let pending = []; let pendingLen = 0;
+    L.workletNode.port.onmessage = (e) => {
+      if (!this.call.active || !this.call.micEnabled || !L.ready || !L.ws || L.ws.readyState !== 1) return;
+      pending.push(e.data); pendingLen += e.data.length;
+      if (pendingLen < L.audioCtx.sampleRate / 10) return;
+      const merged = new Float32Array(pendingLen);
+      let off = 0;
+      pending.forEach(chunk => { merged.set(chunk, off); off += chunk.length; });
+      pending = []; pendingLen = 0;
+      const pcm16k = this.liveDownsample(merged, L.audioCtx.sampleRate, 16000);
+      L.ws.send(JSON.stringify({ realtimeInput: { audio: { data: this.liveB64(pcm16k), mimeType: "audio/pcm;rate=16000" } } }));
+    };
+    L.sourceNode.connect(L.workletNode);
+    this.call.listening = true;
+  },
+  liveCleanup() {
+    const L = this._live;
+    try { if (L.ws && L.ws.readyState <= 1) L.ws.close(); } catch {}
+    L.ws = null; L.ready = false;
+    try { L.workletNode?.disconnect(); } catch {}
+    try { L.sourceNode?.disconnect(); } catch {}
+    if (L.stream) L.stream.getTracks().forEach(t => t.stop());
+    L.stream = null;
+    if (L.audioCtx) { try { L.audioCtx.close(); } catch {} L.audioCtx = null; }
+    this.liveStopPlayback();
+    if (L.playCtx) { try { L.playCtx.close(); } catch {} L.playCtx = null; }
+  },
+  liveFallback() {
+    if (!this.call.active) return;
+    this.liveCleanup();
+    this.toast("Appel temps reel indisponible, mode classique");
+    this.startLegacyVoiceCall();
+  },
+  async startLegacyVoiceCall() {
+    if (!this.currentChar) return;
+    this.call = { active: true, startedAt: Date.now(), timer: null, micEnabled: true, speakerEnabled: true, listening: false, sending: false, ttsSpeaking: false, vadTimer: null, recognition: null, live: false };
     const avatar = this.$("call-avatar"); if (avatar) avatar.src = this.currentChar.image;
     if (this.$("call-name")) this.$("call-name").textContent = this.currentChar.name;
     if (this.$("call-status")) this.$("call-status").textContent = "Connecting...";
     if (this.$("call-transcript")) this.$("call-transcript").textContent = "";
     this.$("call-overlay")?.classList.add("active");
     this.$("call-mic")?.classList.add("active"); this.$("call-speaker")?.classList.add("active");
-    if (this.call.timer) clearInterval(this.call.timer);
     const lang = (typeof I18N !== "undefined" ? I18N.lang : "fr") || "fr";
     this.call.timer = setInterval(() => {
       const s = Math.floor((Date.now() - this.call.startedAt) / 1000);
@@ -1227,6 +1300,7 @@ const App = {
     });
   },
   stopCallListening() {
+    if (this.call.live) return;
     try {
       if (this._callSilenceTimer) { clearTimeout(this._callSilenceTimer); this._callSilenceTimer = null; }
       if (this.call.recognition) { this.call.recognition.onend = null; this.call.recognition.onresult = null; this.call.recognition.onerror = null; try { this.call.recognition.stop(); } catch {} }
@@ -1234,6 +1308,7 @@ const App = {
     this.call.recognition = null; this.stopCallVAD();
   },
   startCallListening() {
+    if (this.call.live) return;
     if (!this.call.active || !this.call.micEnabled || this.call.sending || this.busy) return;
     this.stopCallListening();
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -1314,7 +1389,11 @@ const App = {
     this.recorder = { active: false, mediaRecorder: null, stream: null, audioCtx: null };
   },
   endVoiceCall() {
-    this.call.active = false; this.call.micEnabled = false; this.call.sending = false; this.call.ttsSpeaking = false;
+    if (this._live.userText.trim()) this.liveSaveTurn("user", this._live.userText);
+    if (this._live.aiText.trim()) this.liveSaveTurn("assistant", this._live.aiText);
+    this._live.userText = ""; this._live.aiText = "";
+    this.liveCleanup();
+    this.call.active = false; this.call.micEnabled = false; this.call.sending = false; this.call.ttsSpeaking = false; this.call.live = false;
     if (this._ttsFallback) { clearTimeout(this._ttsFallback); this._ttsFallback = null; }
     if (this._callSilenceTimer) { clearTimeout(this._callSilenceTimer); this._callSilenceTimer = null; }
     if (this.call.timer) clearInterval(this.call.timer);
@@ -1515,12 +1594,19 @@ const App = {
     this.$("call-mic")?.addEventListener("click", () => {
       this.call.micEnabled = !this.call.micEnabled;
       this.$("call-mic")?.classList.toggle("active", this.call.micEnabled);
-      if (this.call.micEnabled) this.startCallListening(); else this.stopCallListening();
+      if (this.call.live) {
+        if (this._live.stream) this._live.stream.getAudioTracks().forEach(t => { t.enabled = this.call.micEnabled; });
+        this.setCallStatus(this.call.micEnabled ? "🎙️ Listening... Parle, je t'écoute" : "Micro coupe");
+      } else if (this.call.micEnabled) this.startCallListening();
+      else this.stopCallListening();
     });
     this.$("call-speaker")?.addEventListener("click", () => {
       this.call.speakerEnabled = !this.call.speakerEnabled;
       this.$("call-speaker")?.classList.toggle("active", this.call.speakerEnabled);
-      if (!this.call.speakerEnabled && "speechSynthesis" in window) window.speechSynthesis.cancel();
+      if (this.call.live) {
+        if (this._live.playGain) this._live.playGain.gain.value = this.call.speakerEnabled ? 1 : 0;
+        if (!this.call.speakerEnabled) this.liveStopPlayback();
+      } else if (!this.call.speakerEnabled && "speechSynthesis" in window) window.speechSynthesis.cancel();
     });
     this.$("sheet-close")?.addEventListener("click", () => this.$("char-sheet")?.classList.remove("active"));
     this.$("sheet-chat-btn")?.addEventListener("click", () => { if (this.currentChar) this.openChat(this.currentChar.id); });
