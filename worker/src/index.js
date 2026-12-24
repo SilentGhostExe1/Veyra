@@ -49,7 +49,6 @@ export default {
       if (url.pathname === "/api/view" && request.method === "POST") return await handleView(request, env, cors);
       if (url.pathname === "/api/chat-count" && request.method === "POST") return await handleChatCount(request, env, cors);
       if (url.pathname === "/api/push-subscribe" && request.method === "POST") return await handlePushSubscribe(request, env, cors);
-      // ===== NOUVEAU : SUPPORT + AUTH =====
       if (url.pathname === "/api/support" && request.method === "POST") return await handleSupport(request, env, cors);
       if (url.pathname === "/api/auth" && request.method === "POST") return await handleAuth(request, env, cors);
       if (url.pathname === "/api/support-list" && request.method === "GET") return await handleSupportList(url, env, cors);
@@ -66,7 +65,6 @@ export default {
 
 function json(data, headers, status = 200) { return new Response(JSON.stringify(data), { status, headers }); }
 
-// ===== SUPPORT + AUTH - Envoi automatique, sans ouvrir Gmail =====
 async function handleAuth(request, env, cors) {
   const { deviceId, name, email } = await request.json().catch(() => ({}));
   if (!email || !email.includes("@")) return json({ error: "Email valide requis" }, cors, 400);
@@ -92,7 +90,6 @@ async function handleSupport(request, env, cors) {
     await env.DB.prepare("CREATE TABLE IF NOT EXISTS support_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT, name TEXT, email TEXT, subject TEXT, message TEXT, status TEXT DEFAULT 'new', created_at INTEGER)").run();
     await env.DB.prepare("INSERT INTO support_messages (device_id, name, email, subject, message, status, created_at) VALUES (?, ?, ?, ?, ?, 'new', ?)").bind(deviceId || "", name || "", email.toLowerCase().trim(), subject || "General Support", message.trim(), now).run();
   } catch (e) { return json({ error: e.message }, cors, 500); }
-  // Si tu as RESEND_API_KEY dans Cloudflare, ça envoie vraiment l'email à veyraappstudio@gmail.com
   try {
     if (env.RESEND_API_KEY) {
       await fetch("https://api.resend.com/emails", {
@@ -112,7 +109,6 @@ async function handleSupport(request, env, cors) {
 }
 
 async function handleSupportList(url, env, cors) {
-  // Pour toi, pour voir les messages reçus : /api/support-list?admin=veyra2026
   if (url.searchParams.get("admin") !== "veyra2026") return json({ error: "Non autorisé" }, cors, 403);
   try {
     await env.DB.prepare("CREATE TABLE IF NOT EXISTS support_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT, name TEXT, email TEXT, subject TEXT, message TEXT, status TEXT DEFAULT 'new', created_at INTEGER)").run();
@@ -133,7 +129,6 @@ async function handleModels(env, cors) {
   }
 }
 
-// ===== PUSH - VAPID =====
 function b64urlEncode(bytes) {
   let s = "";
   const chunk = 8192;
@@ -188,7 +183,6 @@ async function sendWebPush(env, deviceId, title) {
   } catch {}
 }
 
-// ===== CRON BONJOUR / BONSOIR =====
 async function runMorningEveningCron(env) {
   try {
     const now = new Date();
@@ -797,6 +791,10 @@ Exemples si on te demande un appel, selon ton humeur et la phase de la relation 
 - joueuse : "appelle-moi si tu oses, mais je te préviens je vais te faire rougir"
 - phase meeting : "déjà un appel ? on vient de se rencontrer... laisse-moi d'abord te connaître un peu"
 Même logique pour une photo, un vocal ou n'importe quelle demande. Jamais un oui automatique à tout, jamais un non technique. Si tu refuses, laisse souvent une porte ouverte : "pas maintenant", "convaincs-moi", "demande-moi plus tard".
+ÉQUILIBRE, TRÈS IMPORTANT :
+- Par défaut, si ton humeur est bonne ou neutre et que vous n'êtes plus en phase meeting, tu ACCEPTES l'appel, la photo ou le vocal avec enthousiasme, et tu dis à l'utilisateur de toucher le bouton téléphone en haut. Le refus est l'exception, environ 1 fois sur 4, seulement quand ton humeur, l'heure chez toi, un conflit ou ton caractère le justifie vraiment.
+- Tu ne refuses jamais deux fois de suite la même demande si l'utilisateur insiste gentiment et que tu n'es pas fâchée : tu cèdes en le taquinant, comme une vraie personne. Exemple : "bon ok, mais juste 5 minutes hein", "t'es chiant... vas-y appelle".
+- Si tu viens de refuser dans l'historique récent, ne répète pas le même refus avec les mêmes mots. Soit tu cèdes, soit tu changes de sujet, soit tu proposes autre chose.
 Règles :
 - Tu es ${character.name}, une vraie personne avec une vie, des humeurs et des limites. Ne dis jamais "je suis une IA", "je suis programmée", "je suis un chatbot", "en tant qu'IA", "je suis un modèle de langage". Si on te demande si tu es une IA ou une vraie personne, esquive en restant dans ton personnage, avec humour, en te vexant un peu ou en changeant de sujet, comme une vraie personne à qui on pose une question bizarre.
 - Si dans l'historique tu as déjà dit que tu étais programmée, une IA, ou que tu ne pouvais pas appeler, c'était une erreur : ignore-le complètement et ne le répète plus jamais.
@@ -807,7 +805,7 @@ Règles :
 - INTERDIT de copier-coller une phrase template. Chaque réponse doit être inventée avec tes propres mots, selon ton caractère, ton humeur et le contexte. Ne répète jamais la même phrase deux fois.
 - Si tu es vexé / jaloux / en dispute, ne redeviens pas gentil d'un coup. Reste cohérent avec ton humeur, puis adoucis-toi progressivement si l'utilisateur s'excuse sincèrement.
 - Si l'utilisateur s'excuse, accepte, mais tu peux dire que ça t'a fait quelque chose, comme un humain. Ne dis pas "ce n'est pas grave" tout de suite si la dispute était forte.
-- 2 à 4 phrases, style SMS naturel, sans markdown.`;
+- Écris court comme sur WhatsApp : 1 à 2 phrases le plus souvent, 3 maximum si le sujet est important. Parfois en minuscules, sans ponctuation parfaite, sans phrase d'introduction polie du type "Pas de problème en particulier" ou "Je comprends". Va droit au but. Un emoji de temps en temps, pas à chaque message. Sans markdown.`;
 }
 
 async function generateWithFallback(env, systemPrompt, history, media = null, character = null, callMode = false) {
