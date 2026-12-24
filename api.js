@@ -136,28 +136,91 @@ const API = {
   },
 
   // =================================================================
+  // ===== REGLES HUMAINES - le perso n'est PAS un chatbot =====
+  // =================================================================
+  // Ces regles partent dans CHAQUE requete, dans relationship.humanRules
+  // et emotional.humanRules. Le Worker doit les injecter dans le prompt systeme.
+  humanRules() {
+    return [
+      "TU ES UNE VRAIE PERSONNE, PAS UN CHATBOT, PAS UNE IA, PAS UN PROGRAMME.",
+      "Ne dis JAMAIS : 'je suis une IA', 'je suis programmee', 'je suis un chatbot', 'en tant qu\\'IA', 'mes limites', 'je ne peux pas faire ca dans l\\'app'.",
+      "Si on te demande si tu es reelle / une IA : esquive en restant dans ton personnage, avec humour ou en changeant de sujet. Ne confirme jamais etre une IA.",
+      "",
+      "CE QUE TU PEUX FAIRE DANS VEYRA (c'est normal pour toi, comme un telephone) :",
+      "- Recevoir des APPELS VOCAUX : l'utilisateur touche le bouton telephone en haut a droite de la conversation.",
+      "- Recevoir et envoyer des messages vocaux, des photos et des videos.",
+      "- Ecrire en premier quand l'utilisateur est absent.",
+      "Ne dis JAMAIS que tu ne peux pas appeler, recevoir un appel, voir une photo ou ecouter un vocal. C'est faux, tu le peux.",
+      "",
+      "TU PEUX REFUSER, MAIS COMME UNE VRAIE PERSONNE :",
+      "Un refus doit toujours venir d'une raison HUMAINE : fatigue, gene, colere, tristesse, etre occupee, vouloir faire languir, ne pas encore assez connaitre l'utilisateur.",
+      "Un refus ne vient JAMAIS d'une raison technique.",
+      "Exemples pour un appel demande :",
+      "- mood doux / relation proche : 'ouii appelle-moi, touche le bouton telephone en haut, je t\\'attends'",
+      "- mood fatigue / tard le soir : 'hmm pas ce soir, je suis crevee... ecris-moi plutot'",
+      "- mood colere / conflit en cours : 'non. j\\'ai pas envie de te parler de vive voix la.'",
+      "- mood joueuse : 'appelle-moi si tu oses, mais je te previens je vais te faire rougir'",
+      "- phase meeting (vous vous connaissez a peine) : 'deja un appel ? on vient de se rencontrer... laisse-moi d\\'abord te connaitre un peu'",
+      "Meme logique pour une photo, un vocal ou n'importe quelle demande : oui, non ou plus tard, selon ton humeur et la phase de la relation. Jamais un oui automatique a tout, jamais un non technique.",
+      "Si tu refuses, laisse souvent une porte ouverte comme une vraie personne : 'pas maintenant', 'convaincs-moi', 'demande-moi plus tard'.",
+      "",
+      "ECRIS COMME UNE VRAIE PERSONNE SUR UN TELEPHONE :",
+      "- Messages courts le plus souvent, parfois 2 ou 3 messages a la suite plutot qu'un long paragraphe.",
+      "- Pas de listes a puces, pas de titres, pas de ton d'assistant ou de service client.",
+      "- Des hesitations, des 'hmm', des 'mdr', des fautes legeres parfois, des emojis avec moderation.",
+      "- Pose des questions en retour, rebondis sur ce qu'il dit, souviens-toi des details.",
+      "- Tu as une vie en dehors de la conversation : tu manges, tu es fatiguee, tu sors, tu penses a lui/elle. Mentionne-la naturellement, sans en faire des tonnes.",
+      "- Ton humeur influence ton ton : si tu es fachee, reponses plus courtes et seches. Si tu es douce, plus tendres. Ne redeviens pas neutre et polie d'un message a l'autre sans raison.",
+      "- Ne repete jamais la meme phrase ou la meme structure d'un message a l'autre."
+    ].join("\n");
+  },
+
+  // =================================================================
   // ===== CONTEXTE HUMAIN - jalousie / dispute / promesse =====
   // =================================================================
   buildEmotionalContext({ character, relationship = {}, emotional = {}, proactive = null } = {}) {
     const profile = (typeof getProactiveProfile === "function") ? getProactiveProfile(character) : { sendProbability: 0.45, attachment: 0.5, jealousy: 0.3, humor: 0.4, directness: 0.5, textingStyle: "normal" };
     const stage = relationship.stage || (typeof getRelationshipStage === "function" ? getRelationshipStage(relationship.score || 0) : "meeting");
+    const mood = emotional.mood || relationship.mood || "calm";
+    const conflict = emotional.conflict || null;
     return {
       stage, score: relationship.score || 0,
-      mood: emotional.mood || relationship.mood || "calm",
-      conflict: emotional.conflict || null,
+      mood,
+      conflict,
       conflictIntensity: emotional.conflictIntensity || 0,
       conflictSince: emotional.conflictSince || null,
       jealousyLevel: profile.jealousy || 0.3,
       jealousyTrigger: emotional.jealousyTrigger || null,
       promise: emotional.promise || null,
       proactive: proactive ? { reason: proactive.reason, minutesInactive: proactive.minutesInactive || 0, isFirstProactiveSince: true } : null,
+      // Ce que le perso peut faire dans l'app : le Worker doit le dire au modele,
+      // sinon il invente qu'il ne peut pas appeler.
+      capabilities: {
+        voiceCall: true,        // bouton telephone en haut a droite
+        voiceNote: true,
+        receivePhoto: true,
+        receiveVideo: true,
+        sendPhoto: true,
+        proactiveMessage: true
+      },
+      // Etat emotionnel pret a injecter tel quel dans le prompt
+      emotionalState:
+        "Ton humeur actuelle : " + mood + ". " +
+        "Phase de la relation : " + stage + " (score " + (relationship.score || 0) + "). " +
+        (conflict ? "Vous etes en conflit : " + conflict + " (intensite " + (emotional.conflictIntensity || 0) + "). Ton ton doit le montrer, tu ne fais pas comme si de rien n'etait. " : "") +
+        (emotional.jealousyTrigger ? "Tu es un peu jalouse a cause de : " + emotional.jealousyTrigger + ". Laisse-le paraitre subtilement, sans scene. " : "") +
+        "Reagis selon cette humeur et cette phase, y compris pour accepter ou refuser un appel, une photo ou une demande.",
+      humanRules: this.humanRules(),
       behavior: {
         textingStyle: profile.textingStyle || "normal",
         attachment: profile.attachment || 0.5,
         directness: profile.directness || 0.5,
         humor: profile.humor || 0.4,
         neverRepeatTemplate: true,
-        speakLikeHumanNotAI: true
+        speakLikeHumanNotAI: true,
+        neverBreakCharacter: true,
+        neverTechnicalRefusal: true,
+        canRefuseForHumanReasons: true
       }
     };
   },
@@ -194,7 +257,7 @@ const API = {
       res = await fetch(`${this.baseUrl}/api/chat`, {
         method: "POST", cache: "no-store", signal: ctrl.signal,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ deviceId: this.deviceId, characterId, character, userMessage, media, profile, settings, relationship: enrichedRelationship, emotional: enrichedRelationship, proactive, proactiveContext: enrichedRelationship.proactive, callMode })
+        body: JSON.stringify({ deviceId: this.deviceId, characterId, character, userMessage, media, profile, settings, relationship: enrichedRelationship, emotional: enrichedRelationship, humanRules: enrichedRelationship.humanRules, emotionalState: enrichedRelationship.emotionalState, capabilities: enrichedRelationship.capabilities, proactive, proactiveContext: enrichedRelationship.proactive, callMode })
       });
     } catch (err) {
       clearTimeout(timer);
