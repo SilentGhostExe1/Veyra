@@ -3,9 +3,6 @@ const API = {
   get baseUrl() { return (CONFIG.API_BASE || "").replace(/\/+$/, ""); },
 
   // ===== VRAIS CHIFFRES DEPUIS CLOUDFLARE, PAS EN DUR =====
-  // GET /api/stats?deviceId=xxx
-  // Renvoie: { studio: { followers, following }, characters: { luna: { likes, chats, rating, rating_count, followers, views } }, profile: { followers, following } }
-  // Si le Worker ne renvoie rien, on retourne null -> on reste sur 0, on n'invente PAS de faux chiffres
   async getStats() {
     try {
       const res = await fetch(`${this.baseUrl}/api/stats?deviceId=${encodeURIComponent(this.deviceId)}`, { cache: "no-store" });
@@ -64,8 +61,6 @@ const API = {
   },
 
   // ===== RATE =====
-  // Renvoie: { rating: 4.5, rating_count: 12 }
-  // rating_count = nombre de personnes qui ont noté. C'est ça qu'on affiche sur la fiche.
   async rateCharacter(characterId, rating) {
     try {
       const r = parseInt(rating, 10);
@@ -90,13 +85,7 @@ const API = {
     } catch {}
   },
 
-  // =================================================================
-  // ===== NOUVEAU : COMPTEUR DE CHATS - VRAI CHIFFRE DANS D1 =====
-  // =================================================================
-  // Chaque message utilisateur + chaque réponse perso = +1 chat pour ce perso.
-  // Comme pour likes / rating, c'est D1 qui compte, pas le front-end.
-  // On l'appelle automatiquement dans chat() après chaque succès, t'as rien à faire dans app.js.
-  // Renvoie: { chats: 128 }
+  // ===== COMPTEUR DE CHATS - VRAI CHIFFRE DANS D1 =====
   async incrementChatCount(characterId) {
     if (!characterId) return null;
     try {
@@ -110,7 +99,6 @@ const API = {
     } catch { return null; }
   },
 
-  // Formate pour l'affichage sur la fiche perso : 128 -> "128", 1250 -> "1.2k", 12000 -> "12k"
   formatCount(n) {
     n = Number(n) || 0;
     if (n >= 1000000) return (n / 1000000).toFixed(1).replace(".0", "") + "M";
@@ -118,28 +106,20 @@ const API = {
     return String(n);
   },
 
-  // Ce que l'utilisateur voit sur la fiche perso :
-  // "★ 4.5 (128 avis) • 1.2k chats"
-  // stats = le retour de getStats() pour ce perso
   getCharacterDisplayStats(characterId, stats) {
     const s = (stats && stats.characters && stats.characters[characterId]) || {};
     return {
       rating: s.rating || 0,
-      rating_count: s.rating_count || 0, // nombre de personnes qui ont noté
-      chats: s.chats || 0, // nombre total de messages échangés avec ce perso
+      rating_count: s.rating_count || 0,
+      chats: s.chats || 0,
       likes: s.likes || 0,
       followers: s.followers || 0,
       views: s.views || 0,
-      // Texte prêt à afficher dans app.js, ex: "★ 4.5 (128) • 1.2k chats"
       label: `★ ${(s.rating || 0).toFixed(1)} (${s.rating_count || 0}) • ${this.formatCount(s.chats || 0)} chats`
     };
   },
 
-  // =================================================================
   // ===== REGLES HUMAINES - le perso n'est PAS un chatbot =====
-  // =================================================================
-  // Ces regles partent dans CHAQUE requete, dans relationship.humanRules
-  // et emotional.humanRules. Le Worker doit les injecter dans le prompt systeme.
   humanRules() {
     return [
       "TU ES UNE VRAIE PERSONNE, PAS UN CHATBOT, PAS UNE IA, PAS UN PROGRAMME.",
@@ -175,9 +155,7 @@ const API = {
     ].join("\n");
   },
 
-  // =================================================================
   // ===== CONTEXTE HUMAIN - jalousie / dispute / promesse =====
-  // =================================================================
   buildEmotionalContext({ character, relationship = {}, emotional = {}, proactive = null } = {}) {
     const profile = (typeof getProactiveProfile === "function") ? getProactiveProfile(character) : { sendProbability: 0.45, attachment: 0.5, jealousy: 0.3, humor: 0.4, directness: 0.5, textingStyle: "normal" };
     const stage = relationship.stage || (typeof getRelationshipStage === "function" ? getRelationshipStage(relationship.score || 0) : "meeting");
@@ -193,17 +171,14 @@ const API = {
       jealousyTrigger: emotional.jealousyTrigger || null,
       promise: emotional.promise || null,
       proactive: proactive ? { reason: proactive.reason, minutesInactive: proactive.minutesInactive || 0, isFirstProactiveSince: true } : null,
-      // Ce que le perso peut faire dans l'app : le Worker doit le dire au modele,
-      // sinon il invente qu'il ne peut pas appeler.
       capabilities: {
-        voiceCall: true,        // bouton telephone en haut a droite
+        voiceCall: true,
         voiceNote: true,
         receivePhoto: true,
         receiveVideo: true,
         sendPhoto: true,
         proactiveMessage: true
       },
-      // Etat emotionnel pret a injecter tel quel dans le prompt
       emotionalState:
         "Ton humeur actuelle : " + mood + ". " +
         "Phase de la relation : " + stage + " (score " + (relationship.score || 0) + "). " +
@@ -225,14 +200,19 @@ const API = {
     };
   },
 
+  // ===== CORRIGE : detecte aussi "une minute", "attends", "2 secondes" =====
   detectPromise(userMessage = "") {
     const t = userMessage.toLowerCase();
-    let m = t.match(/(?:dans|in)\s*(\d+)\s*(?:min|minute)/);
+    let m = t.match(/(?:dans|in|attends(?:-moi)?)\s*(\d+)\s*(?:min|minute)/);
     if (m) return { minutes: parseInt(m[1], 10), text: m[0], type: "timed" };
-    m = t.match(/attends(?:-moi)?\s*(\d+)\s*(?:min|minute)/);
-    if (m) return { minutes: parseInt(m[1], 10), text: m[0], type: "timed" };
-    if (/(je reviens|i'll be back|i will be back|je reviens vite|back in a bit)/.test(t)) return { minutes: 10, text: "je reviens", type: "vague" };
-    if (/(je vais (me doucher|manger|dormir|sortir)|je te parle après|je te parle plus tard)/.test(t)) return { minutes: 30, text: "je te parle après", type: "vague" };
+    if (/(une|1)\s*(petite\s*)?minute|donne-moi une minute|attends une seconde|2 secondes|deux secondes|une seconde/.test(t))
+      return { minutes: 1, text: "une minute", type: "timed" };
+    if (/^attends|attends-moi|bouge pas|ne bouge pas|wait/.test(t))
+      return { minutes: 3, text: "attends", type: "vague" };
+    if (/(je reviens|i'll be back|i will be back|je reviens vite|back in a bit)/.test(t))
+      return { minutes: 10, text: "je reviens", type: "vague" };
+    if (/(je vais (me doucher|manger|dormir|sortir)|je te parle après|je te parle plus tard|à plus tard|bonne nuit)/.test(t))
+      return { minutes: 30, text: "je te parle après", type: "vague" };
     return null;
   },
 
@@ -248,7 +228,40 @@ const API = {
     return null;
   },
 
-  async chat({ characterId, character, userMessage = "", media = null, profile = {}, settings = {}, relationship = {}, emotional = {}, proactive = false, proactiveContext = null, callMode = false }) {
+  // ===== CORRIGE : compatible avec le payload de app.js =====
+  async chat(payload = {}) {
+    const {
+      character = null,
+      messages = null,
+      userMessage: rawUserMessage = "",
+      media = null,
+      settings = {},
+      emotional = {},
+      proactive = false,
+      proactiveContext = null,
+      callMode = false,
+      lang = null,
+      phase = null,
+      closeness = null,
+      mood = null,
+      tension = null,
+      justReconciled = false,
+      custom = false
+    } = payload;
+    const characterId = payload.characterId || character?.id || null;
+    const profile = payload.profile || payload.user || {};
+    const history = Array.isArray(messages) ? messages : [];
+    let userMessage = rawUserMessage || "";
+    if (!userMessage && history.length) {
+      for (let i = history.length - 1; i >= 0; i--) {
+        if (history[i].role === "user") { userMessage = history[i].content || ""; break; }
+      }
+    }
+    const relationship = payload.relationship || {
+      stage: phase || undefined,
+      score: typeof closeness === "number" ? closeness : 0,
+      phase, closeness, mood, tension, justReconciled
+    };
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 25000);
     let res;
@@ -257,7 +270,7 @@ const API = {
       res = await fetch(`${this.baseUrl}/api/chat`, {
         method: "POST", cache: "no-store", signal: ctrl.signal,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ deviceId: this.deviceId, characterId, character, userMessage, media, profile, settings, relationship: enrichedRelationship, emotional: enrichedRelationship, humanRules: enrichedRelationship.humanRules, emotionalState: enrichedRelationship.emotionalState, capabilities: enrichedRelationship.capabilities, proactive, proactiveContext: enrichedRelationship.proactive, callMode })
+        body: JSON.stringify({ deviceId: this.deviceId, characterId, character, userMessage, messages: history, history, lang, phase, closeness, mood, tension, justReconciled, custom, media, profile, user: profile, settings, relationship: enrichedRelationship, emotional: enrichedRelationship, humanRules: enrichedRelationship.humanRules, emotionalState: enrichedRelationship.emotionalState, capabilities: enrichedRelationship.capabilities, proactive, proactiveContext: enrichedRelationship.proactive, callMode })
       });
     } catch (err) {
       clearTimeout(timer);
@@ -272,15 +285,8 @@ const API = {
     }
     const data = await res.json();
 
-    // ===== ICI : on incrémente le compteur de chats dans D1 =====
-    // Seulement si le chat a réussi, et seulement si c'est un vrai message (pas un appel vocal seul)
-    // On ne bloque pas l'affichage si ça échoue, on fait ça en fond.
-    // Les messages proactifs (perso qui envoie tout seul) comptent aussi, sinon le compteur serait faux.
-    // On ne compte que si le Worker a vraiment répondu quelque chose
-// Sinon un proactif bloqué par le serveur compterait comme un chat
-if (characterId && data && data.replies && data.replies.length) {
-  this.incrementChatCount(characterId).catch(() => {});
-      // Mise à jour locale immédiate pour que l'utilisateur voit le chiffre monter sans refresh
+    if (characterId && data && data.replies && data.replies.length) {
+      this.incrementChatCount(characterId).catch(() => {});
       if (typeof CHARACTERS !== "undefined") {
         const c = CHARACTERS.find(x => x.id === characterId);
         if (c) c.chats = (Number(c.chats) || 0) + 1;
