@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Connexion — Veyra Studio</title>
+<meta name="theme-color" content="#16032b">
+<link rel="icon" href="logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;min-height:100%}
+body{
+  font-family:'Inter',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#fff;
+  background:
+    radial-gradient(700px 460px at 88% -8%, rgba(236,72,153,.55), transparent 60%),
+    radial-gradient(760px 540px at -12% 108%, rgba(124,58,237,.65), transparent 60%),
+    radial-gradient(560px 560px at 50% 42%, rgba(88,28,135,.35), transparent 70%),
+    linear-gradient(180deg,#1e0638 0%,#16032b 55%,#0d0220 100%);
+  min-height:100dvh;position:relative;overflow-x:hidden;
+  display:flex;align-items:center;justify-content:center;
+  padding:clamp(18px,4vw,44px) clamp(16px,4vw,32px);
+}
+body::before,body::after{content:"";position:fixed;border:1px solid rgba(216,180,254,.16);border-radius:50%;pointer-events:none}
+body::before{width:620px;height:620px;right:-360px;top:-140px}
+body::after{width:620px;height:620px;left:-380px;bottom:-260px}
+
+.layout{width:100%;max-width:1060px;margin:auto;position:relative;z-index:1;display:grid;grid-template-columns:1fr;gap:8px;align-items:center}
+
+/* --- Branding --- */
+.brand{text-align:center}
+.logo-img{
+  width:clamp(92px,22vw,132px);height:clamp(92px,22vw,132px);object-fit:cover;
+  border-radius:28px;mix-blend-mode:screen;
+  filter:drop-shadow(0 10px 28px rgba(217,70,239,.45));
+}
+.wordmark{display:flex;align-items:flex-start;justify-content:center;gap:0;margin-top:2px;line-height:1}
+.wordmark .name{font-size:clamp(38px,9vw,46px);font-weight:500;letter-spacing:-.5px}
+.wordmark .studio{font-size:10px;letter-spacing:6px;color:#d8b4fe;margin-top:8px}
+h1{font-size:clamp(36px,9vw,48px);font-weight:800;letter-spacing:-1px;margin:clamp(26px,6vw,44px) 0 12px;line-height:1.05}
+.sub{color:#e9d5ff;font-size:clamp(15px,4vw,17px);line-height:1.55;margin:0 auto;max-width:420px}
+.brand-points{display:none}
+
+/* --- Carte --- */
+.card{
+  width:100%;max-width:440px;margin:clamp(22px,5vw,34px) auto 0;
+  padding:clamp(22px,5vw,28px) clamp(18px,5vw,24px) 22px;border-radius:26px;
+  background:linear-gradient(180deg,rgba(255,255,255,.065),rgba(255,255,255,.025));
+  border:1px solid rgba(216,180,254,.28);
+  box-shadow:0 24px 60px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.08);
+  backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+}
+label{display:block;font-size:16px;font-weight:600;margin:2px 0 10px}
+.field{position:relative;margin-bottom:22px}
+.field svg{position:absolute;left:16px;top:50%;transform:translateY(-50%);width:22px;height:22px;pointer-events:none}
+input{
+  width:100%;height:58px;padding:0 16px 0 50px;border-radius:14px;
+  border:1px solid rgba(192,132,252,.35);background:rgba(15,3,36,.55);
+  color:#fff;font-size:16px;font-family:inherit;outline:none;transition:.2s;
+}
+input::placeholder{color:#a78bca}
+input:focus{border-color:#e879f9;box-shadow:0 0 0 3px rgba(232,121,249,.18);background:rgba(15,3,36,.78)}
+.btn{
+  width:100%;height:60px;border:none;border-radius:999px;cursor:pointer;
+  background:linear-gradient(90deg,#fb7185 0%,#ec4899 35%,#a855f7 70%,#6d28d9 100%);
+  color:#fff;font-size:17px;font-weight:700;font-family:inherit;
+  display:flex;align-items:center;justify-content:center;gap:12px;
+  box-shadow:0 12px 32px rgba(217,70,239,.45), inset 0 1px 0 rgba(255,255,255,.35);
+  transition:transform .15s,opacity .15s;
+}
+.btn:hover{filter:brightness(1.06)} .btn:active{transform:scale(.985)} .btn:disabled{opacity:.65;cursor:default}
+.btn svg{width:22px;height:22px;flex:none}
+.note{display:flex;gap:9px;align-items:flex-start;justify-content:center;text-align:center;color:#d8b4fe;font-size:13.5px;line-height:1.55;margin:18px 4px 2px}
+.note svg{width:18px;height:18px;flex:none;margin-top:1px}
+.note b{color:#fff;font-weight:600}
+.msg{display:none;border-radius:14px;padding:13px 14px;text-align:center;font-size:14px;font-weight:600;margin-top:14px}
+.msg.ok{background:rgba(22,101,52,.35);border:1px solid rgba(74,222,128,.5);color:#bbf7d0}
+.msg.err{background:rgba(127,29,29,.4);border:1px solid rgba(248,113,113,.5);color:#fecaca}
+.connected{display:none;text-align:center}
+.connected .check{width:64px;height:64px;margin:4px auto 14px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(74,222,128,.12);border:1px solid rgba(74,222,128,.45)}
+.connected .check svg{width:30px;height:30px}
+.connected h2{margin:0 0 6px;font-size:20px}
+.connected p{margin:0 0 20px;color:#d8b4fe;font-size:14px;line-height:1.6;word-break:break-all;white-space:pre-line}
+.ghost{width:100%;height:52px;border-radius:999px;background:transparent;border:1px solid rgba(216,180,254,.35);color:#fff;font-size:15px;font-weight:600;font-family:inherit;margin-top:10px;cursor:pointer}
+.ghost:hover{background:rgba(255,255,255,.05)}
+
+/* --- Tablette --- */
+@media (min-width:640px){
+  .card{max-width:480px}
+  .logo-img{width:140px;height:140px}
+}
+
+/* --- Ordinateur : 2 colonnes --- */
+@media (min-width:960px){
+  .layout{grid-template-columns:1.05fr .95fr;gap:64px}
+  .brand{text-align:left}
+  .logo-img{width:168px;height:168px;border-radius:36px}
+  .wordmark{justify-content:flex-start}
+  .wordmark .name{font-size:52px}
+  h1{font-size:56px;margin-top:36px}
+  .sub{margin:0;font-size:18px;max-width:480px}
+  .card{margin:0;max-width:460px;justify-self:end;width:100%}
+  .brand-points{display:block;margin-top:34px}
+  .brand-points div{display:flex;gap:12px;align-items:center;color:#e9d5ff;font-size:15px;margin-bottom:14px}
+  .brand-points svg{width:20px;height:20px;flex:none}
+}
+
+/* --- Très petit téléphone --- */
+@media (max-width:360px){
+  input{height:54px} .btn{height:56px;font-size:16px}
+  .note{font-size:12.5px}
+}
+/* --- Écran bas en paysage --- */
+@media (max-height:560px) and (orientation:landscape){
+  body{align-items:flex-start}
+  h1{margin-top:18px} .logo-img{width:76px;height:76px}
+}
+</style>
+</head>
+<body>
+<main class="layout">
+
+  <section class="brand">
+    <img class="logo-img" src="logo.png" alt="Logo Veyra Studio">
+    <div class="wordmark"><span class="name">Veyra</span></div>
+    <div class="wordmark"><span class="studio">STUDIO</span></div>
+
+    <h1>Bienvenue</h1>
+    <p class="sub">Entre ton email pour continuer. On l'utilisera pour te répondre sur le Support.</p>
+
+    <div class="brand-points">
+      <div><svg viewBox="0 0 24 24" fill="none" stroke="#e879f9" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3Z"/><path d="m9 12 2 2 4-4"/></svg><span>Ton email reste privé, jamais partagé</span></div>
+      <div><svg viewBox="0 0 24 24" fill="none" stroke="#e879f9" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg><span>Réponse du Support sous 24 heures</span></div>
+      <div><svg viewBox="0 0 24 24" fill="none" stroke="#e879f9" stroke-width="1.8" stroke-linecap="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg><span>Compatible téléphone, tablette et ordinateur</span></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="card" id="formCard">
+      <label for="nom">Ton nom</label>
+      <div class="field">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#c084fc" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>
+        <input id="nom" placeholder="Ex : veyra" autocomplete="name">
+      </div>
+
+      <label for="email">Ton email</label>
+      <div class="field">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#f0abfc" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
+        <input id="email" type="email" placeholder="ton@email.com" autocomplete="email" inputmode="email">
+      </div>
+
+      <button class="btn" id="btnContinuer" onclick="connecter()">
+        <span>Continuer</span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg>
+      </button>
+
+      <div class="msg ok" id="okBox">Connecté. Redirection...</div>
+      <div class="msg err" id="errBox"></div>
+
+      <div class="note">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#e879f9" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3Z"/><path d="m9 12 2 2 4-4"/></svg>
+        <span>On ne partage jamais ton email. Il sert juste à ce que <b>Veyra Studio</b> puisse te répondre.</span>
+      </div>
+    </div>
+
+    <div class="card connected" id="connectedBox">
+      <div class="check"><svg viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg></div>
+      <h2>Connecté en tant que</h2>
+      <p id="connectedText"></p>
+      <button class="btn" onclick="location.href='index.html'"><span>Aller à l'accueil</span><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button>
+      <button class="ghost" onclick="changerCompte()">Changer de compte</button>
+      <button class="ghost" onclick="deconnecter()">Se déconnecter</button>
+    </div>
+  </section>
+
+</main>
+
+<script>
+const API='https://veyra.odsonbidonne.workers.dev';
+function showError(m){const e=document.getElementById('errBox');e.textContent=m;e.style.display='block';setTimeout(()=>e.style.display='none',3200)}
+async function connecter(){
+  const nom=document.getElementById('nom').value.trim();
+  const email=document.getElementById('email').value.trim().toLowerCase();
+  if(!nom) return showError('Entre ton nom pour continuer.');
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return showError('Entre un email valide, par exemple ton@email.com.');
+  const btn=document.getElementById('btnContinuer');
+  btn.disabled=true;btn.querySelector('span').textContent='Connexion...';
+  let deviceId=localStorage.getItem('veyra_device_id');
+  if(!deviceId){deviceId='web_'+Date.now()+'_'+Math.random().toString(36).slice(2,8);localStorage.setItem('veyra_device_id',deviceId)}
+  localStorage.setItem('veyra_name',nom);
+  localStorage.setItem('veyra_email',email);
+  try{const p=JSON.parse(localStorage.getItem('veyra_profile')||'{}');p.name=nom;p.email=email;localStorage.setItem('veyra_profile',JSON.stringify(p))}catch{}
+  try{await fetch(API+'/api/auth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({deviceId,name:nom,email})})}catch{}
+  document.getElementById('okBox').style.display='block';
+  setTimeout(()=>location.href='index.html',900);
+}
+function changerCompte(){document.getElementById('connectedBox').style.display='none';document.getElementById('formCard').style.display='block'}
+function deconnecter(){localStorage.removeItem('veyra_name');localStorage.removeItem('veyra_email');try{const p=JSON.parse(localStorage.getItem('veyra_profile')||'{}');delete p.email;localStorage.setItem('veyra_profile',JSON.stringify(p))}catch{}location.reload()}
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&document.getElementById('formCard').style.display!=='none')connecter()});
+window.addEventListener('load',()=>{
+  const e=localStorage.getItem('veyra_email')||'',n=localStorage.getItem('veyra_name')||'';
+  if(n)document.getElementById('nom').value=n;
+  if(e)document.getElementById('email').value=e;
+  if(e&&new URLSearchParams(location.search).get('force')!=='1'){
+    document.getElementById('formCard').style.display='none';
+    document.getElementById('connectedBox').style.display='block';
+    document.getElementById('connectedText').textContent=(n?n+'\n':'')+e;
+  }
+});
+</script>
+<script src="traduction.js?v=9"></script>
+</body>
+</html>
