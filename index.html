@@ -643,22 +643,8 @@
 </script>
 <script>
   document.addEventListener("DOMContentLoaded", () => {
-    try { if (typeof App !== "undefined" && App.init) App.init(); } catch (e) { console.error("INIT CRASH:", e); }
-    const on = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener("click", fn); };
-    on("btn-back", () => { document.body.classList.remove("chat-open"); document.getElementById("screen-chat")?.classList.remove("active"); App.switchTab("chats"); });
-    on("btn-call", () => App.startVoiceCall());
-    on("btn-more", () => { if (App.currentChar) App.openActionSheet(App.currentChar.name, [{ label: "View Profile", icon: "👤", onClick: () => App.openCharacterSheet(App.currentChar.id) }, { label: "Share", icon: "↗", onClick: () => App.shareCharacter() }]); });
-    on("sheet-back", () => document.getElementById("char-sheet")?.classList.remove("active"));
-    on("sheet-start-chat", () => { if (App.currentChar) App.openChat(App.currentChar.id); });
-    on("sheet-share", () => { if (App.currentChar) App.shareCharacter(); });
-    on("created-by-box", () => { if (App.currentChar) App.openCreatorSheet(App.currentChar.id); });
-    on("btn-plus", () => document.getElementById("media-input")?.click());
-    on("btn-remove-media", () => App.clearPendingMedia());
-    on("action-cancel", () => document.getElementById("action-sheet")?.classList.remove("active"));
-    on("create-back", () => App.switchTab("home"));
-    on("tool-image", () => document.getElementById("media-input")?.click());
-    on("tool-video", () => document.getElementById("media-input")?.click());
-    on("tool-wave", () => App.startVoiceNote());
+    const el = document.getElementById("create-back");
+    if (el) el.addEventListener("click", () => App.switchTab("home"));
   });
 </script>
 <script src="age.js?v=12"></script>
