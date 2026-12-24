@@ -208,8 +208,16 @@ const App = {
       }
       Storage.save(this.state);
       this.renderCharacterGrids(); this.renderProfile(); this.updateChatsBadge();
-      if (this.currentChar) this.openCharacterSheet(this.currentChar.id);
+      // CORRECTION : ne rouvrir la fiche que si elle est deja affichee
+      if (this.currentChar && this.$("char-sheet")?.classList.contains("active")) this.openCharacterSheet(this.currentChar.id);
       if (this.currentCreator && this.$("creator-sheet")?.classList.contains("active")) {
+        // CORRECTION : mettre a jour les compteurs affiches sur la page createur
+        if (this.currentCreator.name === "Veyra Studio" && typeof VEYRA_STUDIO !== "undefined") {
+          this.currentCreator.followers = VEYRA_STUDIO.followers;
+          this.currentCreator.following = VEYRA_STUDIO.following;
+          if (this.$("creator-followers")) this.$("creator-followers").textContent = this.formatCount(VEYRA_STUDIO.followers);
+          if (this.$("creator-following")) this.$("creator-following").textContent = this.formatCount(VEYRA_STUDIO.following);
+        }
         const targetId = this.currentCreator.name === "Veyra Studio" ? "veyra_studio" : this.currentCreator.name;
         const isF = (this.state.followingCreators || []).includes(targetId) || (this.state.followingCreators || []).includes(this.currentCreator.name);
         const fb = this.$("creator-follow-btn");
@@ -402,8 +410,9 @@ const App = {
         if (char.creator.name === "Veyra Studio" || !char.creator.name) {
           merged.name = base.name; merged.handle = base.handle; merged.bio = char.creator.bio || base.bio;
           merged.avatar = VEYRA_LOGO;
-          merged.followers = char.creator.followers ?? base.followers;
-          merged.following = char.creator.following ?? base.following;
+          // CORRECTION : compteurs uniquement depuis Cloudflare, jamais le 0 en dur du perso
+          merged.followers = base.followers;
+          merged.following = base.following;
           merged.verified = true; merged.isPro = true; merged.joined = char.creator.joined || base.joined;
         }
         return merged;
@@ -449,6 +458,8 @@ const App = {
     if (grid) list.forEach(c => grid.appendChild(this.createCharacterCard(c)));
     if (this.$("char-sheet")) this.$("char-sheet").classList.remove("active");
     if (this.$("creator-sheet")) this.$("creator-sheet").classList.add("active");
+    // CORRECTION : chiffres frais a chaque ouverture de la page createur
+    this.loadRealStats();
   },
   openCharacterSheet(charId) {
     const char = this.allCharacters().find(c => c.id === charId); if (!char) return;
@@ -485,6 +496,9 @@ const App = {
     if (likeBtnSheet) { const isLiked = (this.state.likedCharacters || []).includes(charId); likeBtnSheet.textContent = isLiked ? "♥ Liked" : "♡ Like"; likeBtnSheet.classList.toggle("liked", isLiked); likeBtnSheet.onclick = () => this.toggleLike(charId); }
     const addBtn = this.$("sheet-add-lib");
     if (addBtn) { const inLib = (this.state.customCharacters || []).some(c => c.id === char.id); addBtn.classList.toggle("saved", inLib); addBtn.innerHTML = inLib ? `<svg><use href="#ico-check"/></svg> In Library` : `<svg><use href="#ico-bookmark"/></svg> Add to Library`; }
+    // CORRECTION navigation : fermer la page createur et le voir-tout avant d'ouvrir la fiche
+    if (this.$("creator-sheet")) this.$("creator-sheet").classList.remove("active");
+    if (this.$("all-sheet")) this.$("all-sheet").classList.remove("active");
     if (this.$("char-sheet")) this.$("char-sheet").classList.add("active");
   },
   openAllSheet(type) {
