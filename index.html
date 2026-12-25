@@ -363,5 +363,25 @@
   new MutationObserver(appliquerBadge).observe(document.getElementById("sheet-name"), {childList:true, characterData:true, subtree:true});
 })();
 </script>
+<script>
+(function(){
+  function corrigerCarteAether(){
+    document.querySelectorAll(".character-grid > *").forEach(function(carte){
+      if(!carte.textContent.includes("Aether")) return;
+      carte.querySelectorAll("*").forEach(function(el){
+        if(el.children.length === 0 && el.textContent.includes("★")){
+          el.textContent = "✨ PIONEER";
+          el.style.color = "#ffd700";
+          el.style.fontWeight = "800";
+          el.style.fontSize = "12px";
+          el.style.letterSpacing = ".5px";
+        }
+      });
+    });
+  }
+  new MutationObserver(corrigerCarteAether).observe(document.body, {childList:true, subtree:true});
+  corrigerCarteAether();
+})();
+</script>
 </body>
 </html>
