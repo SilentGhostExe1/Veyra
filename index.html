@@ -727,7 +727,7 @@
 <!-- ===== BADGE PIONEER AETHER ===== -->
 <style>
 .pioneer-badge{
-  display:inline-block;margin:8px 0 4px;
+  display:inline-block;width:fit-content;margin:8px 0 4px;
   background:linear-gradient(90deg,#b8860b,#ffd700);
   color:#1a1200;font-weight:800;font-size:12px;
   padding:7px 14px;border-radius:999px;letter-spacing:.5px;
@@ -739,21 +739,27 @@
   function appliquerBadge(){
     var nom = document.getElementById("sheet-name");
     if(!nom) return;
-    var ancien = document.getElementById("pioneer-badge");
-    if(ancien) ancien.remove();
+    var estAether = nom.textContent.trim() === "Aether";
+
+    document.getElementById("pioneer-badge")?.remove();
 
     var ratingBox = document.getElementById("sheet-rating")?.closest("div");
-    if(ratingBox) ratingBox.style.display = "";
+    if(ratingBox) ratingBox.style.display = estAether ? "none" : "";
 
-    if(nom.textContent.trim() !== "Aether") return;
+    // Cache la rangée d'étoiles ☆☆☆☆☆
+    document.querySelectorAll("#char-sheet .sheet-body *").forEach(function(el){
+      if(el.children.length === 0 && /^[★☆\s]+$/.test(el.textContent.trim()) && el.textContent.includes("☆")){
+        var ligne = el.closest("div") || el;
+        ligne.style.display = estAether ? "none" : "";
+      }
+    });
 
+    if(!estAether) return;
     var badge = document.createElement("div");
     badge.id = "pioneer-badge";
     badge.className = "pioneer-badge";
     badge.textContent = "✨ PIONEER · 10 places seulement";
     document.getElementById("sheet-tagline")?.after(badge);
-
-    if(ratingBox) ratingBox.style.display = "none";
   }
   new MutationObserver(appliquerBadge).observe(
     document.getElementById("sheet-name"),
