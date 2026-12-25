@@ -17,64 +17,21 @@
 #create-crown{visibility:hidden}
 .nav-item{position:relative}
 #chats-badge{position:absolute;top:2px;right:18px;min-width:18px;height:18px;padding:0 4px;border-radius:999px;background:#ff2ec4;color:#fff;font-size:11px;font-weight:800;display:none;place-items:center;box-shadow:0 0 0 2px #07050f;z-index:2}
-
-/* ===== APERCU PHOTO / VIDEO AVANT ENVOI ===== */
-#media-preview-bar{
-  display:flex!important;align-items:center;gap:12px;
-  margin:0 12px 8px;padding:10px 12px;
-  background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,.03));
-  border:1px solid rgba(216,180,254,.28);
-  border-radius:18px;
-  box-shadow:0 14px 34px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.08);
-  backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
-}
-#media-preview-bar[style*="display: none"],
-#media-preview-bar[style*="display:none"]{display:none!important}
-#media-preview-content{
-  display:flex;align-items:center;gap:12px;flex:1;min-width:0;
-  color:#e9d5ff;font-size:14px;font-weight:600;
-}
-#media-preview-content img,
-#media-preview-content video{
-  width:64px!important;height:64px!important;
-  max-width:64px!important;max-height:64px!important;
-  object-fit:cover!important;
-  border-radius:14px;flex:none;display:block;
-  border:1px solid rgba(232,121,249,.45);
-  box-shadow:0 8px 20px rgba(217,70,239,.3);
-}
-#btn-remove-media{
-  width:36px;height:36px;flex:none;border-radius:50%;
-  display:flex;align-items:center;justify-content:center;
-  background:rgba(255,255,255,.06);
-  border:1px solid rgba(216,180,254,.35);
-  color:#fff;font-size:15px;cursor:pointer;
-}
+#media-preview-bar{display:flex!important;align-items:center;gap:12px;margin:0 12px 8px;padding:10px 12px;background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,.03));border:1px solid rgba(216,180,254,.28);border-radius:18px;box-shadow:0 14px 34px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.08);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
+#media-preview-bar[style*="display: none"],#media-preview-bar[style*="display:none"]{display:none!important}
+#media-preview-content{display:flex;align-items:center;gap:12px;flex:1;min-width:0;color:#e9d5ff;font-size:14px;font-weight:600}
+#media-preview-content img,#media-preview-content video{width:64px!important;height:64px!important;max-width:64px!important;max-height:64px!important;object-fit:cover!important;border-radius:14px;flex:none;display:block;border:1px solid rgba(232,121,249,.45);box-shadow:0 8px 20px rgba(217,70,239,.3)}
+#btn-remove-media{width:36px;height:36px;flex:none;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.06);border:1px solid rgba(216,180,254,.35);color:#fff;font-size:15px;cursor:pointer}
 #btn-remove-media:active{transform:scale(.92)}
 </style>
 </head>
 <body>
-
-<!-- SVG SPRITE : icônes pro néon -->
 <svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
   <defs>
-    <linearGradient id="neonGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#c084fc"/>
-      <stop offset="55%" stop-color="#a855f7"/>
-      <stop offset="100%" stop-color="#ec4899"/>
-    </linearGradient>
-    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#fde68a"/>
-      <stop offset="100%" stop-color="#f59e0b"/>
-    </linearGradient>
-    <linearGradient id="pinkGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#b026ff"/>
-      <stop offset="100%" stop-color="#ff2ec4"/>
-    </linearGradient>
-    <filter id="svgGlow" x="-40%" y="-40%" width="180%" height="180%">
-      <feGaussianBlur stdDeviation="2.2" result="blur"/>
-      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
-    </filter>
+    <linearGradient id="neonGrad" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#c084fc"/><stop offset="55%" stop-color="#a855f7"/><stop offset="100%" stop-color="#ec4899"/></linearGradient>
+    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#fde68a"/><stop offset="100%" stop-color="#f59e0b"/></linearGradient>
+    <linearGradient id="pinkGrad" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#b026ff"/><stop offset="100%" stop-color="#ff2ec4"/></linearGradient>
+    <filter id="svgGlow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.2" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
   </defs>
   <symbol id="ico-home" viewBox="0 0 24 24"><path d="M3.5 10.5 12 3.5l8.5 7v9a1 1 0 0 1-1 1h-5v-6h-5v6h-5a1 1 0 0 1-1-1v-9Z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></symbol>
   <symbol id="ico-library" viewBox="0 0 24 24"><rect x="3.5" y="4" width="4.5" height="16" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="9.8" y="4" width="4.5" height="16" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16.5 5.2l3.8 1.1-3.3 13.2-3.3-.9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
@@ -112,231 +69,79 @@
   <symbol id="ico-filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
 </svg>
 
-<!-- ============ 1. HOME / EXPLORE ============ -->
 <div id="tab-home" class="screen active">
   <header class="top-bar">
-    <div class="brand-wrap">
-      <div class="brand-logo-wrap">
-        <img src="logo.png" alt="" class="brand-logo" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'">
-        <span class="brand-logo-fallback">V</span>
-      </div>
-      <span class="brand">Veyra</span>
-    </div>
+    <div class="brand-wrap"><div class="brand-logo-wrap"><img src="logo.png" alt="" class="brand-logo" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'"><span class="brand-logo-fallback">V</span></div><span class="brand">Veyra</span></div>
     <button id="btn-premium" class="btn-crown" aria-label="Premium"><svg><use href="#ico-crown"/></svg></button>
   </header>
   <div class="home-scroll">
-    <div class="welcome-row">
-      <div>
-        <h2 class="welcome-title">Welcome back!</h2>
-        <p class="welcome-sub">Discover, chat, and create<br>your perfect AI companion.</p>
-      </div>
-      <div class="welcome-heart">
-        <svg viewBox="0 0 24 24"><path d="M12 20.5s-7.5-4.6-7.5-10A4.2 4.2 0 0 1 12 7.8a4.2 4.2 0 0 1 7.5 2.7c0 5.4-7.5 10-7.5 10Z" fill="none" stroke="url(#neonGrad)" stroke-width="1.7"/></svg>
-      </div>
-    </div>
-    <div class="search-box">
-      <svg class="search-ico"><use href="#ico-search"/></svg>
-      <input id="explore-search" type="search" placeholder="Search characters..." autocomplete="off">
-    </div>
-    <div class="pills-row" id="explore-filters">
-      <button class="pill active" data-filter="all">All</button>
-      <button class="pill" data-filter="friends">Friends</button>
-      <button class="pill" data-filter="anime">Anime</button>
-      <button class="pill" data-filter="fantasy">Fantasy</button>
-      <button class="pill pill-arrow" id="pill-more" aria-label="More">›</button>
-    </div>
-    <div class="section-head">
-      <h3>Featured Characters <span class="sparkle">✨</span></h3>
-      <button class="see-all" data-see="featured">See all ›</button>
-    </div>
+    <div class="welcome-row"><div><h2 class="welcome-title">Welcome back!</h2><p class="welcome-sub">Discover, chat, and create<br>your perfect AI companion.</p></div><div class="welcome-heart"><svg viewBox="0 0 24 24"><path d="M12 20.5s-7.5-4.6-7.5-10A4.2 4.2 0 0 1 12 7.8a4.2 4.2 0 0 1 7.5 2.7c0 5.4-7.5 10-7.5 10Z" fill="none" stroke="url(#neonGrad)" stroke-width="1.7"/></svg></div></div>
+    <div class="search-box"><svg class="search-ico"><use href="#ico-search"/></svg><input id="explore-search" type="search" placeholder="Search characters..." autocomplete="off"></div>
+    <div class="pills-row" id="explore-filters"><button class="pill active" data-filter="all">All</button><button class="pill" data-filter="friends">Friends</button><button class="pill" data-filter="anime">Anime</button><button class="pill" data-filter="fantasy">Fantasy</button><button class="pill pill-arrow" id="pill-more" aria-label="More">›</button></div>
+    <div class="section-head"><h3>Featured Characters <span class="sparkle">✨</span></h3><button class="see-all" data-see="featured">See all ›</button></div>
     <div id="featured-grid" class="character-grid"></div>
-    <div class="section-head" style="margin-top:22px;">
-      <h3>Popular This Week <span class="sparkle">🔥</span></h3>
-      <button class="see-all" data-see="popular">See all ›</button>
-    </div>
+    <div class="section-head" style="margin-top:22px;"><h3>Popular This Week <span class="sparkle">🔥</span></h3><button class="see-all" data-see="popular">See all ›</button></div>
     <div id="popular-grid" class="character-grid"></div>
   </div>
 </div>
 
-<!-- ============ 2. LIBRARY ============ -->
 <div id="tab-library" class="screen">
-  <header class="top-bar">
-    <button id="lib-back" class="btn-icon"><svg><use href="#ico-back"/></svg></button>
-    <div class="header-title-wrap">
-      <svg class="header-title-ico"><use href="#ico-profile"/></svg>
-      <h1 class="brand-sm">My Characters</h1>
-    </div>
-    <button id="lib-settings" class="btn-icon"><svg><use href="#ico-settings"/></svg></button>
-  </header>
-  <div class="lib-tabs">
-    <button class="lib-tab active" data-lib="creations">My Creations</button>
-  </div>
-  <div class="lib-scroll">
-    <div id="lib-creations" class="lib-panel active">
-      <div id="creations-grid" class="character-grid lib-grid"></div>
-    </div>
-  </div>
+  <header class="top-bar"><button id="lib-back" class="btn-icon"><svg><use href="#ico-back"/></svg></button><div class="header-title-wrap"><svg class="header-title-ico"><use href="#ico-profile"/></svg><h1 class="brand-sm">My Characters</h1></div><button id="lib-settings" class="btn-icon"><svg><use href="#ico-settings"/></svg></button></header>
+  <div class="lib-tabs"><button class="lib-tab active" data-lib="creations">My Creations</button></div>
+  <div class="lib-scroll"><div id="lib-creations" class="lib-panel active"><div id="creations-grid" class="character-grid lib-grid"></div></div></div>
 </div>
 
-<!-- ============ 3. CREATE CHARACTER ============ -->
 <div id="tab-create" class="screen">
-  <header class="top-bar">
-    <button id="create-back" class="btn-icon"><svg><use href="#ico-back"/></svg></button>
-    <h1 class="brand-sm">Create Character</h1>
-    <button class="btn-crown" id="create-crown"><svg><use href="#ico-crown"/></svg></button>
-  </header>
+  <header class="top-bar"><button id="create-back" class="btn-icon"><svg><use href="#ico-back"/></svg></button><h1 class="brand-sm">Create Character</h1><button class="btn-crown" id="create-crown"><svg><use href="#ico-crown"/></svg></button></header>
   <div class="create-scroll">
-    <label class="upload-box upload-box-large" for="create-avatar-file">
-      <img id="create-avatar-preview" alt="" style="display:none;">
-      <div id="create-upload-placeholder">
-        <span class="upload-icon-wrap"><svg class="up-svg"><use href="#ico-upload"/></svg></span>
-        <b>Upload an image</b>
-        <small>Tap to choose from gallery</small>
-        <span class="upload-hint">PNG • JPG • WEBP — Max 10 MB</span>
-      </div>
-      <input id="create-avatar-file" type="file" accept="image/*" hidden>
-    </label>
-    <label class="field-label">Character Name <span class="req">*</span></label>
-    <input id="create-name" type="text" class="field" placeholder="e.g. Nova">
-    <label class="field-label">Personality <span class="req">*</span></label>
-    <input id="create-personality" type="text" class="field" placeholder="e.g. kind, intelligent, funny...">
-    <label class="field-label">Backstory</label>
-    <textarea id="create-backstory" rows="3" class="field" placeholder="Tell us about their story..."></textarea>
-    <label class="field-label">Country</label>
-    <input id="create-country" type="hidden" value="France">
-    <button type="button" id="create-country-btn" class="field">📍 France</button>
-    <label class="field-label">City</label>
-    <input id="create-city" type="text" class="field" placeholder="e.g. Cap-Haïtien">
+    <label class="upload-box upload-box-large" for="create-avatar-file"><img id="create-avatar-preview" alt="" style="display:none;"><div id="create-upload-placeholder"><span class="upload-icon-wrap"><svg class="up-svg"><use href="#ico-upload"/></svg></span><b>Upload an image</b><small>Tap to choose from gallery</small><span class="upload-hint">PNG • JPG • WEBP — Max 10 MB</span></div><input id="create-avatar-file" type="file" accept="image/*" hidden></label>
+    <label class="field-label">Character Name <span class="req">*</span></label><input id="create-name" type="text" class="field" placeholder="e.g. Nova">
+    <label class="field-label">Personality <span class="req">*</span></label><input id="create-personality" type="text" class="field" placeholder="e.g. kind, intelligent, funny...">
+    <label class="field-label">Backstory</label><textarea id="create-backstory" rows="3" class="field" placeholder="Tell us about their story..."></textarea>
+    <label class="field-label">Country</label><input id="create-country" type="hidden" value="France"><button type="button" id="create-country-btn" class="field">📍 France</button>
+    <label class="field-label">City</label><input id="create-city" type="text" class="field" placeholder="e.g. Cap-Haïtien">
     <label class="field-label">Speaking Style</label>
-    <select id="create-style" class="field">
-      <option value="Friendly">😊 Friendly</option>
-      <option value="Playful">😏 Playful</option>
-      <option value="Sarcastic">🙄 Sarcastic</option>
-      <option value="Mysterious">🌙 Mysterious</option>
-      <option value="Sweet">💜 Sweet</option>
-      <option value="Confident">💪 Confident</option>
-    </select>
+    <select id="create-style" class="field"><option value="Friendly">😊 Friendly</option><option value="Playful">😏 Playful</option><option value="Sarcastic">🙄 Sarcastic</option><option value="Mysterious">🌙 Mysterious</option><option value="Sweet">💜 Sweet</option><option value="Confident">💪 Confident</option></select>
     <label class="field-label">Preview</label>
-    <div class="create-preview">
-      <div class="preview-avatar" id="create-preview-avatar">
-        <svg viewBox="0 0 24 24"><use href="#ico-profile"/></svg>
-      </div>
-      <div class="preview-bubble">
-        <b>Hello!</b>
-        <span>I'm your new companion!</span>
-      </div>
-    </div>
-    <button id="btn-create-save" class="btn-gradient">
-      <span class="btn-spark">✨</span> Create Character
-    </button>
+    <div class="create-preview"><div class="preview-avatar" id="create-preview-avatar"><svg viewBox="0 0 24 24"><use href="#ico-profile"/></svg></div><div class="preview-bubble"><b>Hello!</b><span>I'm your new companion!</span></div></div>
+    <button id="btn-create-save" class="btn-gradient"><span class="btn-spark">✨</span> Create Character</button>
   </div>
 </div>
 
-<!-- ============ 3B. CHATS ============ -->
 <div id="tab-chats" class="screen">
-  <header class="top-bar">
-    <button id="chats-back" class="btn-icon"><svg><use href="#ico-back"/></svg></button>
-    <div class="header-title-wrap">
-      <svg class="header-title-ico"><use href="#ico-chat"/></svg>
-      <h1 class="brand-sm">Chats</h1>
-    </div>
-    <button id="chats-search-btn" class="btn-icon"><svg><use href="#ico-search"/></svg></button>
-  </header>
+  <header class="top-bar"><button id="chats-back" class="btn-icon"><svg><use href="#ico-back"/></svg></button><div class="header-title-wrap"><svg class="header-title-ico"><use href="#ico-chat"/></svg><h1 class="brand-sm">Chats</h1></div><button id="chats-search-btn" class="btn-icon"><svg><use href="#ico-search"/></svg></button></header>
   <div class="chats-scroll">
-    <div class="search-box">
-      <svg class="search-ico"><use href="#ico-search"/></svg>
-      <input id="chats-search" type="search" placeholder="Search chats..." autocomplete="off">
-    </div>
-    <div class="section-head" style="margin-top:4px;">
-      <h3>Recently Chatted</h3>
-      <button class="see-all" id="see-all-recent">See all ›</button>
-    </div>
+    <div class="search-box"><svg class="search-ico"><use href="#ico-search"/></svg><input id="chats-search" type="search" placeholder="Search chats..." autocomplete="off"></div>
+    <div class="section-head" style="margin-top:4px;"><h3>Recently Chatted</h3><button class="see-all" id="see-all-recent">See all ›</button></div>
     <div id="recent-chats-list" class="recent-list"></div>
-    <div id="chats-empty" class="chats-empty" style="display:none;">
-      <svg><use href="#ico-chat"/></svg>
-      <b>No chats yet</b>
-      <p>Start a conversation with a character to see it here.</p>
-      <button class="btn-gradient" data-goto-home>Discover Characters</button>
-    </div>
+    <div id="chats-empty" class="chats-empty" style="display:none;"><svg><use href="#ico-chat"/></svg><b>No chats yet</b><p>Start a conversation with a character to see it here.</p><button class="btn-gradient" data-goto-home>Discover Characters</button></div>
   </div>
 </div>
 
-<!-- ============ 4. PROFILE UTILISATEUR ============ -->
 <div id="tab-profile" class="screen">
   <header class="profile-top-bar top-bar">
-    <div class="brand-wrap">
-      <div class="brand-logo-wrap">
-        <img src="logo.png" alt="" class="brand-logo" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'">
-        <span class="brand-logo-fallback">V</span>
-      </div>
-      <span class="brand">Veyra</span>
-    </div>
-    <div class="profile-top-actions">
-      <button id="profile-bell-btn" class="btn-icon" aria-label="Notifications"><svg><use href="#ico-bell"/></svg></button>
-      <button id="profile-more-btn" class="btn-icon" aria-label="More"><svg><use href="#ico-more"/></svg></button>
-    </div>
+    <div class="brand-wrap"><div class="brand-logo-wrap"><img src="logo.png" alt="" class="brand-logo" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'"><span class="brand-logo-fallback">V</span></div><span class="brand">Veyra</span></div>
+    <div class="profile-top-actions"><button id="profile-bell-btn" class="btn-icon" aria-label="Notifications"><svg><use href="#ico-bell"/></svg></button><button id="profile-more-btn" class="btn-icon" aria-label="More"><svg><use href="#ico-more"/></svg></button></div>
   </header>
   <div class="profile-scroll">
     <div class="profile-hero profile-hero-user">
-      <div class="profile-avatar-wrap profile-avatar-ring">
-        <img id="profile-avatar-img" alt="" style="display:none;">
-        <div id="profile-avatar-letter" class="profile-avatar-letter"></div>
-        <button id="profile-change-photo" class="profile-edit-photo" aria-label="Change photo"><svg><use href="#ico-edit"/></svg></button>
-        <input id="profile-photo-file" type="file" accept="image/*" hidden>
-      </div>
-      <div class="profile-name-row">
-        <h2 id="profile-name"></h2>
-        <span id="profile-verified" class="verified"><svg><use href="#ico-check"/></svg></span>
-      </div>
-      <p id="profile-handle"></p>
-      <p id="profile-bio"></p>
-      <p class="profile-meta" id="profile-meta">
-        <span id="profile-badge" class="profile-badge-inline"><span>✦</span> <span id="profile-badge-text"></span></span>
-        <span id="profile-joined"></span>
-      </p>
-      <div class="profile-actions">
-        <button id="profile-edit-btn" class="btn-gradient profile-edit-btn"><svg><use href="#ico-edit"/></svg> Edit Profile</button>
-        <button id="profile-settings-btn2" class="btn-outline profile-settings-btn"><svg><use href="#ico-settings"/></svg> Settings</button>
-      </div>
-      <div class="profile-stats profile-stats-plain">
-        <div><b id="stat-followers">—</b><small>Followers</small></div>
-        <div><b id="stat-following">—</b><small>Following</small></div>
-        <div><b id="stat-characters">—</b><small>Characters</small></div>
-      </div>
+      <div class="profile-avatar-wrap profile-avatar-ring"><img id="profile-avatar-img" alt="" style="display:none;"><div id="profile-avatar-letter" class="profile-avatar-letter"></div><button id="profile-change-photo" class="profile-edit-photo" aria-label="Change photo"><svg><use href="#ico-edit"/></svg></button><input id="profile-photo-file" type="file" accept="image/*" hidden></div>
+      <div class="profile-name-row"><h2 id="profile-name"></h2><span id="profile-verified" class="verified"><svg><use href="#ico-check"/></svg></span></div>
+      <p id="profile-handle"></p><p id="profile-bio"></p>
+      <p class="profile-meta" id="profile-meta"><span id="profile-badge" class="profile-badge-inline"><span>✦</span> <span id="profile-badge-text"></span></span><span id="profile-joined"></span></p>
+      <div class="profile-actions"><button id="profile-edit-btn" class="btn-gradient profile-edit-btn"><svg><use href="#ico-edit"/></svg> Edit Profile</button><button id="profile-settings-btn2" class="btn-outline profile-settings-btn"><svg><use href="#ico-settings"/></svg> Settings</button></div>
+      <div class="profile-stats profile-stats-plain"><div><b id="stat-followers">—</b><small>Followers</small></div><div><b id="stat-following">—</b><small>Following</small></div><div><b id="stat-characters">—</b><small>Characters</small></div></div>
     </div>
-    <div class="profile-tabs profile-tabs-underline">
-      <button class="profile-tab active" data-profile-tab="creations">My Creations</button>
-      <button class="profile-tab" data-profile-tab="liked">Liked</button>
-      <button id="profile-filter-btn" class="profile-filter-btn" aria-label="Filter"><svg><use href="#ico-filter"/></svg></button>
-    </div>
-    <div id="profile-creations" class="profile-panel active">
-      <div id="profile-creations-grid" class="character-grid lib-grid"></div>
-    </div>
-    <div id="profile-liked" class="profile-panel">
-      <div id="profile-liked-grid" class="character-grid lib-grid"></div>
-    </div>
+    <div class="profile-tabs profile-tabs-underline"><button class="profile-tab active" data-profile-tab="creations">My Creations</button><button class="profile-tab" data-profile-tab="liked">Liked</button><button id="profile-filter-btn" class="profile-filter-btn" aria-label="Filter"><svg><use href="#ico-filter"/></svg></button></div>
+    <div id="profile-creations" class="profile-panel active"><div id="profile-creations-grid" class="character-grid lib-grid"></div></div>
+    <div id="profile-liked" class="profile-panel"><div id="profile-liked-grid" class="character-grid lib-grid"></div></div>
   </div>
 </div>
 
-<!-- ============ 4B. SETTINGS ============ -->
 <div id="tab-settings" class="screen">
-  <header class="top-bar">
-    <button id="settings-back" class="btn-icon"><svg><use href="#ico-back"/></svg></button>
-    <div class="header-title-wrap">
-      <svg class="header-title-ico"><use href="#ico-settings"/></svg>
-      <h1 class="brand-sm">Settings</h1>
-    </div>
-    <div style="width:38px"></div>
-  </header>
+  <header class="top-bar"><button id="settings-back" class="btn-icon"><svg><use href="#ico-back"/></svg></button><div class="header-title-wrap"><svg class="header-title-ico"><use href="#ico-settings"/></svg><h1 class="brand-sm">Settings</h1></div><div style="width:38px"></div></header>
   <div class="settings-body" id="settings-body">
-    <button class="settings-profile-card" id="settings-profile-card" type="button">
-      <div class="settings-avatar" id="settings-avatar-letter"></div>
-      <div class="settings-profile-info">
-        <b id="settings-profile-name"></b>
-        <small id="settings-profile-badge"></small>
-      </div>
-      <svg class="chevron"><use href="#ico-chevron"/></svg>
-    </button>
+    <button class="settings-profile-card" id="settings-profile-card" type="button"><div class="settings-avatar" id="settings-avatar-letter"></div><div class="settings-profile-info"><b id="settings-profile-name"></b><small id="settings-profile-badge"></small></div><svg class="chevron"><use href="#ico-chevron"/></svg></button>
     <p class="settings-section-title">Account</p>
     <div class="settings-group">
       <button class="settings-row" data-settings-action="edit-profile"><span class="settings-ico"><svg><use href="#ico-profile"/></svg></span><span>Edit Profile</span><svg class="chevron"><use href="#ico-chevron"/></svg></button>
@@ -360,91 +165,37 @@
   </div>
 </div>
 
-<!-- ============ 4C. EDIT PROFILE ============ -->
 <div id="tab-edit-profile" class="screen">
-  <header class="top-bar">
-    <button id="edit-profile-back" class="btn-icon"><svg><use href="#ico-back"/></svg></button>
-    <div class="header-title-wrap">
-      <svg class="header-title-ico"><use href="#ico-edit"/></svg>
-      <h1 class="brand-sm">Edit Profile</h1>
-    </div>
-    <div style="width:38px"></div>
-  </header>
+  <header class="top-bar"><button id="edit-profile-back" class="btn-icon"><svg><use href="#ico-back"/></svg></button><div class="header-title-wrap"><svg class="header-title-ico"><use href="#ico-edit"/></svg><h1 class="brand-sm">Edit Profile</h1></div><div style="width:38px"></div></header>
   <div class="settings-body">
     <section class="settings-card">
       <h2>My Profile</h2>
-      <div class="profile-row">
-        <img id="st-avatar-prev" class="profile-avatar" alt="">
-        <div class="profile-upload">
-          <label for="st-avatar-file" class="btn-secondary">Change photo</label>
-          <input id="st-avatar-file" type="file" accept="image/*" hidden>
-        </div>
-      </div>
-      <label class="field-label">Name</label>
-      <input id="st-name" type="text" class="field" placeholder="Your name...">
+      <div class="profile-row"><img id="st-avatar-prev" class="profile-avatar" alt=""><div class="profile-upload"><label for="st-avatar-file" class="btn-secondary">Change photo</label><input id="st-avatar-file" type="file" accept="image/*" hidden></div></div>
+      <label class="field-label">Name</label><input id="st-name" type="text" class="field" placeholder="Your name...">
       <label class="field-label">Gender</label>
-      <div class="choice-pills">
-        <button type="button" class="lang-pill" data-gender="male">♂️ Male</button>
-        <button type="button" class="lang-pill" data-gender="female">♀️ Female</button>
-        <button type="button" class="lang-pill" data-gender="neutral">⚧️ Neutral</button>
-      </div>
-      <div class="grid-2">
-        <div><label class="field-label">Age</label><input id="st-age" type="number" class="field" placeholder="24"></div>
-        <div><label class="field-label">City</label><input id="st-city" type="text" class="field" placeholder="Paris"></div>
-      </div>
-      <label class="field-label">Bio</label>
-      <textarea id="st-bio" rows="3" class="field" placeholder="Your passions..."></textarea>
+      <div class="choice-pills"><button type="button" class="lang-pill" data-gender="male">♂️ Male</button><button type="button" class="lang-pill" data-gender="female">♀️ Female</button><button type="button" class="lang-pill" data-gender="neutral">⚧️ Neutral</button></div>
+      <div class="grid-2"><div><label class="field-label">Age</label><input id="st-age" type="number" class="field" placeholder="24"></div><div><label class="field-label">City</label><input id="st-city" type="text" class="field" placeholder="Paris"></div></div>
+      <label class="field-label">Bio</label><textarea id="st-bio" rows="3" class="field" placeholder="Your passions..."></textarea>
       <p class="hint">🌍 Timezone detected: <strong id="st-timezone"></strong></p>
     </section>
-    <section class="settings-card">
-      <h2>Proactive Messages</h2>
-      <label class="toggle-row"><span>Send messages while I'm away</span><input id="st-proactive" type="checkbox" class="switch"></label>
-      <label class="field-label">Inactivity delay (minutes)</label>
-      <input id="st-absence" type="number" min="1" max="48" class="field">
-    </section>
-    <section class="settings-card">
-      <h2>Danger Zone</h2>
-      <button id="st-reset" class="btn-danger">Reset all data</button>
-    </section>
+    <section class="settings-card"><h2>Proactive Messages</h2><label class="toggle-row"><span>Send messages while I'm away</span><input id="st-proactive" type="checkbox" class="switch"></label><label class="field-label">Inactivity delay (minutes)</label><input id="st-absence" type="number" min="1" max="48" class="field"></section>
+    <section class="settings-card"><h2>Danger Zone</h2><button id="st-reset" class="btn-danger">Reset all data</button></section>
     <button id="st-save" class="btn-gradient">Save changes</button>
-    <footer class="settings-footer">
-      <div class="version-badge"><span class="version-dot"></span><span id="edit-profile-version"></span></div>
-      <p class="copyright" id="edit-profile-copyright"></p>
-    </footer>
+    <footer class="settings-footer"><div class="version-badge"><span class="version-dot"></span><span id="edit-profile-version"></span></div><p class="copyright" id="edit-profile-copyright"></p></footer>
   </div>
 </div>
 
-<!-- ============ 5. CHAT ============ -->
 <div id="screen-chat" class="screen chat-overlay">
   <header class="chat-header">
     <button id="btn-back" class="btn-icon"><svg><use href="#ico-back"/></svg></button>
-    <div class="chat-user-info">
-      <div class="chat-avatar-wrap">
-        <img id="chat-avatar" class="chat-avatar" alt="">
-        <span class="online-dot"></span>
-      </div>
-      <div class="chat-name-wrap">
-        <div class="chat-name-line">
-          <span id="chat-name" class="chat-name"></span>
-          <span id="chat-heart" class="chat-heart">♥</span>
-        </div>
-        <div id="chat-status" class="chat-status">● Online</div>
-      </div>
-    </div>
+    <div class="chat-user-info"><div class="chat-avatar-wrap"><img id="chat-avatar" class="chat-avatar" alt=""><span class="online-dot"></span></div><div class="chat-name-wrap"><div class="chat-name-line"><span id="chat-name" class="chat-name"></span><span id="chat-heart" class="chat-heart">♥</span></div><div id="chat-status" class="chat-status">● Online</div></div></div>
     <button id="btn-call" class="btn-icon"><svg><use href="#ico-phone"/></svg></button>
     <button id="btn-more" class="btn-icon"><svg><use href="#ico-more"/></svg></button>
   </header>
-  <div class="relationship-bar">
-    <span id="rel-phase">Meeting</span>
-    <div class="rel-progress"><div id="rel-fill" class="rel-fill"></div></div>
-    <span id="rel-mood">🙂</span>
-  </div>
+  <div class="relationship-bar"><span id="rel-phase">Meeting</span><div class="rel-progress"><div id="rel-fill" class="rel-fill"></div></div><span id="rel-mood">🙂</span></div>
   <div id="conflict-banner" class="conflict-banner" style="display:none;"></div>
   <div id="messages" class="messages"></div>
-  <div id="media-preview-bar" class="media-preview-bar" style="display:none;">
-    <div id="media-preview-content"></div>
-    <button id="btn-remove-media" class="btn-icon" aria-label="Retirer">✕</button>
-  </div>
+  <div id="media-preview-bar" class="media-preview-bar" style="display:none;"><div id="media-preview-content"></div><button id="btn-remove-media" class="btn-icon" aria-label="Retirer">✕</button></div>
   <div class="chat-tools">
     <button class="tool-btn" id="tool-image" aria-label="Image"><svg><use href="#ico-image"/></svg></button>
     <button class="tool-btn" id="tool-video" aria-label="Video"><svg><use href="#ico-video"/></svg></button>
@@ -454,177 +205,74 @@
   <div class="composer">
     <input id="media-input" type="file" accept="image/*,video/*" hidden>
     <button id="btn-plus" class="btn-plus" aria-label="Add"><svg><use href="#ico-plus"/></svg></button>
-    <div class="input-wrap">
-      <textarea id="input" rows="1" placeholder="Type a message..."></textarea>
-      <button id="btn-smile" class="input-smile" aria-label="Emoji"><svg><use href="#ico-smile"/></svg></button>
-    </div>
+    <div class="input-wrap"><textarea id="input" rows="1" placeholder="Type a message..."></textarea><button id="btn-smile" class="input-smile" aria-label="Emoji"><svg><use href="#ico-smile"/></svg></button></div>
     <button id="btn-send" class="btn-send" aria-label="Send"><svg><use href="#ico-send"/></svg></button>
   </div>
 </div>
 
-<!-- ============ 6. CHARACTER DETAIL SHEET ============ -->
 <div id="char-sheet" class="sheet-overlay">
   <div class="sheet-inner">
-    <div class="sheet-hero">
-      <img id="sheet-img" alt="">
-      <div class="sheet-hero-grad"></div>
-      <button id="sheet-back" class="sheet-circle-btn sheet-back"><svg><use href="#ico-back"/></svg></button>
-      <button id="sheet-more" class="sheet-circle-btn sheet-more"><svg><use href="#ico-more"/></svg></button>
-    </div>
+    <div class="sheet-hero"><img id="sheet-img" alt=""><div class="sheet-hero-grad"></div><button id="sheet-back" class="sheet-circle-btn sheet-back"><svg><use href="#ico-back"/></svg></button><button id="sheet-more" class="sheet-circle-btn sheet-more"><svg><use href="#ico-more"/></svg></button></div>
     <div class="sheet-body">
-      <div class="sheet-name-row">
-        <h2 id="sheet-name"></h2>
-        <span id="sheet-verified" class="verified"><svg><use href="#ico-check"/></svg></span>
-      </div>
+      <div class="sheet-name-row"><h2 id="sheet-name"></h2><span id="sheet-verified" class="verified"><svg><use href="#ico-check"/></svg></span></div>
       <p id="sheet-tagline" class="sheet-tagline"></p>
       <div id="sheet-traits" class="traits-row"></div>
       <p id="sheet-desc" class="sheet-desc"></p>
-      <button id="created-by-box" class="created-by" type="button">
-        <div class="created-by-avatar" id="created-by-avatar"></div>
-        <div class="created-by-info">
-          <small>Created by</small>
-          <b id="created-by-name"></b>
-        </div>
-        <svg class="chevron"><use href="#ico-chevron"/></svg>
-      </button>
-      <div class="sheet-stats">
-        <div><b><span class="stat-star">★</span> <span id="sheet-rating">—</span></b><small>Rating</small></div>
-        <div><b id="sheet-likes">—</b><small>Likes</small></div>
-        <div><b id="sheet-chats">—</b><small>Chats</small></div>
-      </div>
-      <button id="sheet-start-chat" class="btn-gradient">
-        <svg class="btn-ico"><use href="#ico-chat"/></svg> Start Chat
-      </button>
-      <div class="sheet-secondary">
-        <button id="sheet-add-lib" class="btn-outline"><svg><use href="#ico-bookmark"/></svg> Add to Library</button>
-        <button id="sheet-share" class="btn-outline"><svg><use href="#ico-share"/></svg> Share</button>
-      </div>
+      <button id="created-by-box" class="created-by" type="button"><div class="created-by-avatar" id="created-by-avatar"></div><div class="created-by-info"><small>Created by</small><b id="created-by-name"></b></div><svg class="chevron"><use href="#ico-chevron"/></svg></button>
+      <div class="sheet-stats"><div><b><span class="stat-star">★</span> <span id="sheet-rating">—</span></b><small>Rating</small></div><div><b id="sheet-likes">—</b><small>Likes</small></div><div><b id="sheet-chats">—</b><small>Chats</small></div></div>
+      <button id="sheet-start-chat" class="btn-gradient"><svg class="btn-ico"><use href="#ico-chat"/></svg> Start Chat</button>
+      <div class="sheet-secondary"><button id="sheet-add-lib" class="btn-outline"><svg><use href="#ico-bookmark"/></svg> Add to Library</button><button id="sheet-share" class="btn-outline"><svg><use href="#ico-share"/></svg> Share</button></div>
     </div>
   </div>
 </div>
 
-<!-- ============ 6B. CREATOR SHEET ============ -->
 <div id="creator-sheet" class="sheet-overlay">
-  <div class="sheet-inner">
-    <div class="sheet-body">
-      <button id="creator-back" class="btn-icon"><svg><use href="#ico-back"/></svg></button>
-      <div class="creator-head">
-        <div class="creator-avatar-wrap">
-          <img id="creator-avatar" class="creator-avatar" alt="" style="display:none;">
-          <div id="creator-avatar-letter" class="creator-avatar-letter"></div>
-        </div>
-        <div class="profile-name-row">
-          <h2 id="creator-name"></h2>
-          <span id="creator-verified" class="verified"><svg><use href="#ico-check"/></svg></span>
-        </div>
-        <p id="creator-handle"></p>
-        <p id="creator-bio"></p>
-        <p class="profile-meta">
-          <span id="creator-badge" class="profile-badge-inline"><span>✦</span> <span id="creator-badge-text"></span></span>
-          <span id="creator-joined"></span>
-        </p>
-        <button id="creator-follow-btn" class="btn-gradient creator-follow-btn">Follow</button>
-      </div>
-      <div class="profile-stats profile-stats-plain">
-        <div><b id="creator-followers">—</b><small>Followers</small></div>
-        <div><b id="creator-following">—</b><small>Following</small></div>
-        <div><b id="creator-count">—</b><small>Characters</small></div>
-      </div>
-      <h3 style="margin:18px 0 10px;">Characters</h3>
-      <div id="creator-grid" class="character-grid lib-grid"></div>
+  <div class="sheet-inner"><div class="sheet-body">
+    <button id="creator-back" class="btn-icon"><svg><use href="#ico-back"/></svg></button>
+    <div class="creator-head">
+      <div class="creator-avatar-wrap"><img id="creator-avatar" class="creator-avatar" alt="" style="display:none;"><div id="creator-avatar-letter" class="creator-avatar-letter"></div></div>
+      <div class="profile-name-row"><h2 id="creator-name"></h2><span id="creator-verified" class="verified"><svg><use href="#ico-check"/></svg></span></div>
+      <p id="creator-handle"></p><p id="creator-bio"></p>
+      <p class="profile-meta"><span id="creator-badge" class="profile-badge-inline"><span>✦</span> <span id="creator-badge-text"></span></span><span id="creator-joined"></span></p>
+      <button id="creator-follow-btn" class="btn-gradient creator-follow-btn">Follow</button>
     </div>
-  </div>
+    <div class="profile-stats profile-stats-plain"><div><b id="creator-followers">—</b><small>Followers</small></div><div><b id="creator-following">—</b><small>Following</small></div><div><b id="creator-count">—</b><small>Characters</small></div></div>
+    <h3 style="margin:18px 0 10px;">Characters</h3>
+    <div id="creator-grid" class="character-grid lib-grid"></div>
+  </div></div>
 </div>
 
-<!-- ============ 7. ALL CHARACTERS SHEET ============ -->
 <div id="all-sheet" class="sheet-overlay">
   <div class="sheet-inner all-sheet-inner">
-    <header class="all-sheet-header">
-      <button id="all-sheet-back" class="btn-icon"><svg><use href="#ico-back"/></svg></button>
-      <h2 id="all-sheet-title">All Characters</h2>
-      <div style="width:38px"></div>
-    </header>
+    <header class="all-sheet-header"><button id="all-sheet-back" class="btn-icon"><svg><use href="#ico-back"/></svg></button><h2 id="all-sheet-title">All Characters</h2><div style="width:38px"></div></header>
     <div id="all-sheet-grid" class="character-grid all-grid"></div>
   </div>
 </div>
 
-<!-- ============ 8. ACTION SHEET / PREMIUM / TOAST ============ -->
-<div id="action-sheet" class="action-overlay">
-  <div class="action-box">
-    <div class="action-handle"></div>
-    <h3 id="action-title">Options</h3>
-    <div id="action-list" class="action-list"></div>
-    <button id="action-cancel" class="action-cancel">Cancel</button>
-  </div>
-</div>
+<div id="action-sheet" class="action-overlay"><div class="action-box"><div class="action-handle"></div><h3 id="action-title">Options</h3><div id="action-list" class="action-list"></div><button id="action-cancel" class="action-cancel">Cancel</button></div></div>
 
-<div id="premium-sheet" class="action-overlay">
-  <div class="action-box premium-box">
-    <div class="action-handle"></div>
-    <div class="premium-head">
-      <svg class="premium-crown"><use href="#ico-crown"/></svg>
-      <h3>Veyra Premium</h3>
-    </div>
-    <p class="premium-desc">Unlock exclusive characters, unlimited voice calls, and priority responses.</p>
-    <div class="premium-feature"><span>✦</span> Unlimited AI chats</div>
-    <div class="premium-feature"><span>🎙️</span> Unlimited voice conversations</div>
-    <div class="premium-feature"><span>♛</span> Exclusive premium characters</div>
-    <div class="premium-feature"><span>⚡</span> Faster replies &amp; priority access</div>
-    <button id="premium-close" class="btn-gradient" style="margin-top:8px;">Maybe later</button>
-  </div>
-</div>
+<div id="premium-sheet" class="action-overlay"><div class="action-box premium-box"><div class="action-handle"></div><div class="premium-head"><svg class="premium-crown"><use href="#ico-crown"/></svg><h3>Veyra Premium</h3></div><p class="premium-desc">Unlock exclusive characters, unlimited voice calls, and priority responses.</p><div class="premium-feature"><span>✦</span> Unlimited AI chats</div><div class="premium-feature"><span>🎙️</span> Unlimited voice conversations</div><div class="premium-feature"><span>♛</span> Exclusive premium characters</div><div class="premium-feature"><span>⚡</span> Faster replies &amp; priority access</div><button id="premium-close" class="btn-gradient" style="margin-top:8px;">Maybe later</button></div></div>
 
 <div id="toast" class="toast"></div>
 
-<!-- ============ 9. VOICE CALL OVERLAY ============ -->
 <div id="call-overlay" class="call-overlay">
   <div class="call-inner">
-    <div class="call-top">
-      <span class="call-badge">Voice Call · Veyra</span>
-      <span id="call-timer" class="call-timer">00:00</span>
-    </div>
-    <div class="call-avatar-wrap" id="call-avatar-wrap">
-      <div class="call-pulse"></div>
-      <div class="call-ring"></div>
-      <img id="call-avatar" class="call-avatar" alt="">
-    </div>
-    <h2 id="call-name" class="call-name">Companion</h2>
-    <p id="call-status" class="call-status">Connecting...</p>
-    <div class="call-wave" id="call-wave">
-      <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
-    </div>
+    <div class="call-top"><span class="call-badge">Voice Call · Veyra</span><span id="call-timer" class="call-timer">00:00</span></div>
+    <div class="call-avatar-wrap" id="call-avatar-wrap"><div class="call-pulse"></div><div class="call-ring"></div><img id="call-avatar" class="call-avatar" alt=""></div>
+    <h2 id="call-name" class="call-name">Companion</h2><p id="call-status" class="call-status">Connecting...</p>
+    <div class="call-wave" id="call-wave"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
     <p id="call-transcript" class="call-transcript"></p>
-    <div class="call-controls">
-      <button id="call-mic" class="call-btn active"><svg><use href="#ico-mic"/></svg></button>
-      <button id="call-end" class="call-btn end">✕</button>
-      <button id="call-speaker" class="call-btn active"><svg><use href="#ico-wave"/></svg></button>
-    </div>
+    <div class="call-controls"><button id="call-mic" class="call-btn active"><svg><use href="#ico-mic"/></svg></button><button id="call-end" class="call-btn end">✕</button><button id="call-speaker" class="call-btn active"><svg><use href="#ico-wave"/></svg></button></div>
     <p class="call-hint">Speak normally, your companion replies by voice.</p>
   </div>
 </div>
 
-<!-- ============ BOTTOM NAV ============ -->
 <nav id="bottom-nav" class="bottom-nav">
-  <button class="nav-item active" data-tab="home">
-    <svg class="nav-icon"><use href="#ico-home"/></svg>
-    <span class="nav-label">Home</span>
-  </button>
-  <button class="nav-item" data-tab="library">
-    <svg class="nav-icon"><use href="#ico-library"/></svg>
-    <span class="nav-label">Library</span>
-  </button>
-  <button class="nav-item nav-fab-wrap" data-tab="create">
-    <span class="nav-fab"><svg><use href="#ico-plus"/></svg></span>
-  </button>
-  <button class="nav-item" data-tab="chats">
-    <svg class="nav-icon"><use href="#ico-chat"/></svg>
-    <span class="nav-label">Chats</span>
-    <span id="chats-badge">0</span>
-  </button>
-  <button class="nav-item" data-tab="profile">
-    <svg class="nav-icon"><use href="#ico-profile"/></svg>
-    <span class="nav-label">Profile</span>
-  </button>
+  <button class="nav-item active" data-tab="home"><svg class="nav-icon"><use href="#ico-home"/></svg><span class="nav-label">Home</span></button>
+  <button class="nav-item" data-tab="library"><svg class="nav-icon"><use href="#ico-library"/></svg><span class="nav-label">Library</span></button>
+  <button class="nav-item nav-fab-wrap" data-tab="create"><span class="nav-fab"><svg><use href="#ico-plus"/></svg></span></button>
+  <button class="nav-item" data-tab="chats"><svg class="nav-icon"><use href="#ico-chat"/></svg><span class="nav-label">Chats</span><span id="chats-badge">0</span></button>
+  <button class="nav-item" data-tab="profile"><svg class="nav-icon"><use href="#ico-profile"/></svg><span class="nav-label">Profile</span></button>
 </nav>
 
 <script src="version.js?v=12"></script>
@@ -635,11 +283,11 @@
 <script src="storage.js?v=12"></script>
 <script src="api.js?v=14"></script>
 <script src="settings.js?v=12"></script>
-<script src="app.js?v=19"></script>
+<script src="app.js?v=20"></script>
 <script src="traduction.js?v=9"></script>
 <script src="live.js?v=13"></script>
 <script>
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js?v=20").catch(()=>{});
 </script>
 <script>
   document.addEventListener("DOMContentLoaded", () => {
@@ -649,90 +297,42 @@
 </script>
 <script src="age.js?v=12"></script>
 
-<!-- ===== RETOUR : revenir a l'ecran precedent ===== -->
 <script>
 (function () {
-  var history = [];
-  var current = "home";
-  var goingBack = false;
-
-  function activeScreen() {
-    var el = document.querySelector(".screen.active");
-    return el ? el.id.replace(/^tab-/, "").replace(/^screen-/, "") : null;
-  }
-
+  var history = []; var current = "home"; var goingBack = false;
+  function activeScreen() { var el = document.querySelector(".screen.active"); return el ? el.id.replace(/^tab-/, "").replace(/^screen-/, "") : null; }
   function goTo(name) {
-    if (typeof App !== "undefined" && App.switchTab) {
-      App.switchTab(name);
-    }
-    document.querySelectorAll(".screen").forEach(function (s) {
-      s.classList.toggle("active", s.id === "tab-" + name || s.id === "screen-" + name);
-    });
-    document.querySelectorAll(".nav-item").forEach(function (n) {
-      n.classList.toggle("active", n.dataset.tab === name);
-    });
+    if (typeof App !== "undefined" && App.switchTab) App.switchTab(name);
+    document.querySelectorAll(".screen").forEach(function (s) { s.classList.toggle("active", s.id === "tab-" + name || s.id === "screen-" + name); });
+    document.querySelectorAll(".nav-item").forEach(function (n) { n.classList.toggle("active", n.dataset.tab === name); });
     current = name;
   }
-
-  var observer = new MutationObserver(function () {
-    var now = activeScreen();
-    if (!now || now === current) return;
-    if (!goingBack) history.push(current);
-    current = now;
-    goingBack = false;
-  });
-  document.querySelectorAll(".screen").forEach(function (s) {
-    observer.observe(s, { attributes: true, attributeFilter: ["class"] });
-  });
-
+  var observer = new MutationObserver(function () { var now = activeScreen(); if (!now || now === current) return; if (!goingBack) history.push(current); current = now; goingBack = false; });
+  document.querySelectorAll(".screen").forEach(function (s) { observer.observe(s, { attributes: true, attributeFilter: ["class"] }); });
   var BACK_IDS = ["lib-back","create-back","chats-back","settings-back","edit-profile-back","btn-back"];
   document.addEventListener("click", function (e) {
     var btn = e.target.closest("button");
     if (!btn || BACK_IDS.indexOf(btn.id) === -1) return;
-    e.preventDefault();
-    e.stopPropagation();
-    e.stopImmediatePropagation();
-
+    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
     var previous = null;
-    while (history.length) {
-      var candidate = history.pop();
-      if (candidate !== current) { previous = candidate; break; }
-    }
+    while (history.length) { var candidate = history.pop(); if (candidate !== current) { previous = candidate; break; } }
     if (!previous) previous = "home";
-
-    document.body.classList.remove("chat-open");
-    goingBack = true;
-    goTo(previous);
+    document.body.classList.remove("chat-open"); goingBack = true; goTo(previous);
   }, true);
-
-  // Retour depuis aide.html / support.html / confidentialite.html :
-  // ces pages renvoient vers index.html#settings
   function restaurerEcran() {
     var cible = (location.hash || "").replace("#", "");
     if (!cible || !document.getElementById("tab-" + cible)) return;
     if (activeScreen() === cible) return;
-    history.push("home");
-    goingBack = true;
-    goTo(cible);
+    history.push("home"); goingBack = true; goTo(cible);
   }
-  document.addEventListener("DOMContentLoaded", function () {
-    setTimeout(restaurerEcran, 50);
-    setTimeout(restaurerEcran, 400);
-  });
-  window.addEventListener("load", function () {
-    setTimeout(restaurerEcran, 50);
-  });
+  document.addEventListener("DOMContentLoaded", function () { setTimeout(restaurerEcran, 50); setTimeout(restaurerEcran, 400); });
+  window.addEventListener("load", function () { setTimeout(restaurerEcran, 50); });
 })();
 </script>
+
 <!-- ===== BADGE PIONEER AETHER ===== -->
 <style>
-.pioneer-badge{
-  display:inline-block;width:fit-content;margin:8px 0 4px;
-  background:linear-gradient(90deg,#b8860b,#ffd700);
-  color:#1a1200;font-weight:800;font-size:12px;
-  padding:7px 14px;border-radius:999px;letter-spacing:.5px;
-  box-shadow:0 4px 18px rgba(255,215,0,.35);
-}
+.pioneer-badge{display:inline-block;width:fit-content;margin:8px 0 4px;background:linear-gradient(90deg,#b8860b,#ffd700);color:#1a1200;font-weight:800;font-size:12px;padding:7px 14px;border-radius:999px;letter-spacing:.5px;box-shadow:0 4px 18px rgba(255,215,0,.35)}
 </style>
 <script>
 (function(){
@@ -740,20 +340,19 @@
     var nom = document.getElementById("sheet-name");
     if(!nom) return;
     var estAether = nom.textContent.trim() === "Aether";
-
     document.getElementById("pioneer-badge")?.remove();
-
     var ratingBox = document.getElementById("sheet-rating")?.closest("div");
     if(ratingBox) ratingBox.style.display = estAether ? "none" : "";
-
-    // Cache la rangée d'étoiles ☆☆☆☆☆
     document.querySelectorAll("#char-sheet .sheet-body *").forEach(function(el){
       if(el.children.length === 0 && /^[★☆\s]+$/.test(el.textContent.trim()) && el.textContent.includes("☆")){
         var ligne = el.closest("div") || el;
         ligne.style.display = estAether ? "none" : "";
       }
     });
-
+    var stats = document.querySelector("#char-sheet .sheet-stats");
+    if(stats) stats.style.display = estAether ? "none" : "";
+    var tagline = document.getElementById("sheet-tagline");
+    if(estAether && tagline) tagline.textContent = tagline.textContent.replace(", France", "");
     if(!estAether) return;
     var badge = document.createElement("div");
     badge.id = "pioneer-badge";
@@ -761,10 +360,7 @@
     badge.textContent = "✨ PIONEER · 10 places seulement";
     document.getElementById("sheet-tagline")?.after(badge);
   }
-  new MutationObserver(appliquerBadge).observe(
-    document.getElementById("sheet-name"),
-    {childList:true, characterData:true, subtree:true}
-  );
+  new MutationObserver(appliquerBadge).observe(document.getElementById("sheet-name"), {childList:true, characterData:true, subtree:true});
 })();
 </script>
 </body>
