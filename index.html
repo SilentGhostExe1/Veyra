@@ -383,5 +383,64 @@
   corrigerCarteAether();
 })();
 </script>
+<script>
+(function(){
+  function customiserMenu(){
+    document.querySelectorAll("select").forEach(function(sel){
+      if(sel.dataset.customise) return;
+      var textes = Array.from(sel.options).map(function(o){ return o.textContent; }).join(" ");
+      if(!textes.includes("Friendly")) return;
+      sel.dataset.customise = "1";
+
+      var wrap = document.createElement("div");
+      wrap.style.cssText = "position:relative;width:100%";
+      sel.parentNode.insertBefore(wrap, sel);
+      wrap.appendChild(sel);
+      sel.style.display = "none";
+
+      var bouton = document.createElement("button");
+      bouton.type = "button";
+      bouton.style.cssText = "width:100%;display:flex;justify-content:space-between;align-items:center;background:#26263a;color:#fff;border:1px solid #3a3a55;border-radius:12px;padding:14px 16px;font-size:15px;cursor:pointer;text-align:left";
+
+      var menu = document.createElement("div");
+      menu.style.cssText = "display:none;position:absolute;top:calc(100% + 6px);left:0;right:0;background:#1c1c2e;border:1px solid #3a3a55;border-radius:14px;overflow:hidden;z-index:9999;box-shadow:0 12px 30px rgba(0,0,0,.5)";
+
+      function majBouton(){
+        bouton.innerHTML = "<span>" + sel.options[sel.selectedIndex].textContent + "</span><span>▾</span>";
+      }
+
+      Array.from(sel.options).forEach(function(opt){
+        var item = document.createElement("button");
+        item.type = "button";
+        item.textContent = opt.textContent;
+        item.style.cssText = "width:100%;display:block;background:transparent;color:#fff;border:none;padding:13px 16px;font-size:15px;text-align:left;cursor:pointer";
+        if(opt.selected) item.style.background = "linear-gradient(90deg,#7c3aed,#db2777)";
+        item.onclick = function(){
+          sel.value = opt.value;
+          sel.dispatchEvent(new Event("input", {bubbles:true}));
+          sel.dispatchEvent(new Event("change", {bubbles:true}));
+          menu.querySelectorAll("button").forEach(function(b){ b.style.background = "transparent"; });
+          item.style.background = "linear-gradient(90deg,#7c3aed,#db2777)";
+          majBouton();
+          menu.style.display = "none";
+        };
+        menu.appendChild(item);
+      });
+
+      bouton.onclick = function(e){
+        e.stopPropagation();
+        menu.style.display = menu.style.display === "block" ? "none" : "block";
+      };
+      document.addEventListener("click", function(){ menu.style.display = "none"; });
+
+      wrap.appendChild(bouton);
+      wrap.appendChild(menu);
+      majBouton();
+    });
+  }
+  new MutationObserver(customiserMenu).observe(document.body, {childList:true, subtree:true});
+  customiserMenu();
+})();
+</script>
 </body>
 </html>
