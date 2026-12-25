@@ -20,7 +20,8 @@ const PORTRAITS = {
   elena: "images/elena.jpg",
   kira: "images/kira.jpg",
   sofia: "images/sofia.jpg",
-  alex: "images/alex.jpg"
+  alex: "images/alex.jpg",
+  aether: "images/aether.jpg",
 };
 
 // Pour récupérer l'image d'un perso : getPortrait("luna")
